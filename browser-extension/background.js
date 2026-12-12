@@ -87,7 +87,17 @@ function connect(force = false) {
         document.port.postMessage({type: 'refresh'});
       }
     } else if (message?.type === 'command' && typeof message.id === 'string') {
-      documents.get(message.id)?.port.postMessage(message);
+      const document = documents.get(message.id);
+      if (message.action === 'focus') {
+        const tab = document?.port.sender?.tab;
+        if (Number.isInteger(tab?.id)) {
+          chrome.tabs.update(tab.id, {active: true})
+            .then(() => chrome.windows.update(tab.windowId, {focused: true}))
+            .catch(() => {});
+        }
+      } else {
+        document?.port.postMessage(message);
+      }
     } else if (message?.type === 'artwork_status') {
       const document = documents.get(message.id);
       if (document && message.revision === document.generation && document.artworkData) {

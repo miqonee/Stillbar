@@ -42,7 +42,7 @@ foreach ($file in @('Stillbar.exe','Stillbar.Core.dll','Stillbar.BrowserHost.exe
 foreach ($file in @('background.js','content.js','page.js','manifest.json','popup.html','popup.js','icon128.png')) {
     Copy-Item -LiteralPath (Join-Path $extension $file) -Destination (Join-Path $staging 'browser-extension')
 }
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE'),(Join-Path $PSScriptRoot 'README.md') -Destination $staging
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE'),(Join-Path $PSScriptRoot 'README.md'),(Join-Path $PSScriptRoot 'README.ru.md') -Destination $staging
 $icon = Join-Path $PSScriptRoot 'assets\Stillbar.ico'
 $script = Join-Path $PSScriptRoot 'installer\stillbar.nsi'
 & $MakeNSIS /V2 /WX /INPUTCHARSET UTF8 "/DPAYLOAD=$staging" "/DICON=$icon" "/DOUTFILE=$setup" "/DVERSION=$version" $script

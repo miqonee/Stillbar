@@ -37,6 +37,9 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
     TaskbarMaterial material_;
     player_ui::TextBlock elapsed_{nullptr},duration_{nullptr},hint_{nullptr},play_glyph_{nullptr};
     std::shared_ptr<TrackHeader> header_;
+    player_ui::TextBlock lyric_{nullptr},next_lyric_{nullptr};
+    player_ui::Button source_link_{nullptr};
+    winrt::event_token link_token_{};
     std::shared_ptr<AudioVisualizer> visualizer_;
     player_ui::ComboBox sources_{nullptr};
     std::vector<std::uint64_t> source_ids_;
@@ -106,7 +109,7 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
         popup_.HorizontalOffset(std::clamp(static_cast<double>(point.X),0.,std::max(0.,root_.ActualWidth()-surface_.Width())));
         popup_.VerticalOffset(std::min(0.,static_cast<double>(point.Y))-height-settings_.popup_gap);
         if(open_){
-            const auto taskbar=FindWindowW(L"Shell_TrayWnd",nullptr);RECT bounds{};
+            const auto taskbar=commands_.taskbar;RECT bounds{};
             if(taskbar && GetWindowRect(taskbar,&bounds)){
                 const auto scale=root_.XamlRoot().RasterizationScale();
                 const LONG left=bounds.left+static_cast<LONG>(popup_.HorizontalOffset()*scale),top=bounds.top+static_cast<LONG>(popup_.VerticalOffset()*scale);
@@ -234,7 +237,7 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
         if(slider_)seek_thumb_.configure(slider_,dark_);
         const double radius=settings_.popup_radius;
         system_accent_=winrt::Windows::UI::ViewManagement::UISettings{}.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
-        if(visualizer_){visualizer_->configure(settings_.popup_visualizer && animations(),wave_color(),radius,dark_);visualizer_->open(open_ && !closing_animation_);}
+        if(visualizer_){visualizer_->configure(settings_.popup_visualizer && animations(),wave_color(),radius,dark_,settings_.behavior.spectrum);visualizer_->open(open_ && !closing_animation_);}
         surface_.CornerRadius({radius,radius,radius,radius});
         if(reveal_){const float rounded=static_cast<float>(radius);reveal_.TopLeftRadius({rounded,rounded});reveal_.TopRightRadius({rounded,rounded});reveal_.BottomLeftRadius({rounded,rounded});reveal_.BottomRightRadius({rounded,rounded});}
         const double opacity=settings_.popup_opacity;
@@ -266,6 +269,17 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
         player_ui::StackPanel content;content.Margin({12,10,12,10});layers.Children().Append(content);
         sources_=player_ui::ComboBox{};sources_.FontSize(11);sources_.Height(26);sources_.MinHeight(0);sources_.MinWidth(0);sources_.MaxWidth(274);sources_.Padding({6,2,6,2});sources_.MaxDropDownHeight(220);sources_.Margin({0,0,0,6});sources_.Visibility(Visibility::Collapsed);Automation::AutomationProperties::SetName(sources_,L"Источник медиа");content.Children().Append(sources_);
         header_=std::make_shared<TrackHeader>(40,13,11,10);content.Children().Append(header_->element());
+        source_link_=player_ui::Button{};source_link_.Content(winrt::box_value(L"Открыть источник ↗"));
+        source_link_.Padding({4,1,4,1});source_link_.FontSize(11);source_link_.MinHeight(22);
+        source_link_.Background(Media::SolidColorBrush{winrt::Windows::UI::Colors::Transparent()});
+        source_link_.BorderThickness({0});content.Children().Append(source_link_);
+        link_token_=source_link_.Click([weak=weak_from_this()](auto&&,auto&&){
+            if(auto self=weak.lock();self && self->commands_.shared)InterlockedExchange(&self->commands_.shared->open_source,1);
+        });
+        lyric_=player_ui::TextBlock{};next_lyric_=player_ui::TextBlock{};
+        for(auto line:{lyric_,next_lyric_}){line.FontSize(12);line.TextWrapping(TextWrapping::Wrap);line.MaxLines(2);
+            line.Margin({0,4,0,0});line.Visibility(Visibility::Collapsed);content.Children().Append(line);}
+        next_lyric_.Opacity(.62);
         slider_=player_ui::Slider{};slider_.Name(L"Islands.Seek");slider_.Minimum(0);slider_.Maximum(1000);slider_.StepFrequency(1);slider_.Height(40);slider_.Margin({0,2,0,0});slider_.IsThumbToolTipEnabled(false);
         slider_.MinHeight(40);
         Automation::AutomationProperties::SetName(slider_,L"Позиция воспроизведения");content.Children().Append(slider_);
@@ -299,8 +313,18 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
     }
 public:
     ExpandedPlayer(MediaCommands commands,player_xaml::FrameworkElement root):commands_(std::move(commands)),root_(root){}
-    void anchor_width(double width){if(surface_){const double value=std::max(120.,width);if(std::abs(surface_.Width()-value)>.1)surface_.Width(value);sources_.MaxWidth(std::max(94.,value-24));}}
-    void configure(Settings settings,bool dark,TaskbarMaterial material){settings_=settings;dark_=dark;material_=std::move(material);if(open_){restyle();position_popup();}if(!animations()){if(closing_animation_)dismiss(true);else if(open_)animate(true);}}
+    bool engaged()const{return open_ || showing_ || closing_animation_;}
+    void lines(const LiveState& live){
+        if(!open_ || !lyric_)return;
+        auto render_line=[&](auto line,const wchar_t* value){
+            const bool visible=settings_.behavior.lyrics && *value;
+            text(line,visible?value:L"");const auto state=visible?player_xaml::Visibility::Visible:player_xaml::Visibility::Collapsed;
+            if(line.Visibility()!=state)line.Visibility(state);
+        };
+        render_line(lyric_,live.lyric);render_line(next_lyric_,live.next_lyric);
+    }
+    void anchor_width(double width){if(surface_){const double value=std::max(272.,width);if(std::abs(surface_.Width()-value)>.1)surface_.Width(value);sources_.MaxWidth(std::max(94.,value-24));}}
+    void configure(Settings settings,bool dark,TaskbarMaterial material){settings_=settings;dark_=dark;material_=std::move(material);if(open_){restyle();render();position_popup();}if(!animations()){if(closing_animation_)dismiss(true);else if(open_)animate(true);}}
     winrt::Windows::UI::Color wave_color()const{return cover_accent_.value_or(system_accent_);}
     void update(MediaSnapshot snapshot,player_xaml::Media::ImageSource artwork,std::optional<winrt::Windows::UI::Color> accent={}) {
         if(disposed_)return;
@@ -335,6 +359,8 @@ public:
         buttons_.clear();pressed_=nullptr;released_=nullptr;cancelled_=nullptr;
         try{if(sources_)sources_.SelectionChanged(source_changed_);if(surface_)surface_.Child(nullptr);}catch(...){}
         seek_thumb_.close();popup_=nullptr;surface_=nullptr;slider_=nullptr;clock_=nullptr;commit_timer_=nullptr;visual_=nullptr;reveal_=nullptr;motion_=nullptr;artwork_=nullptr;
+        try{if(source_link_)source_link_.Click(link_token_);}catch(...){}
+        source_link_=nullptr;lyric_=nullptr;next_lyric_=nullptr;
         sources_=nullptr;source_ids_.clear();elapsed_=nullptr;duration_=nullptr;hint_=nullptr;play_glyph_=nullptr;previous_=nullptr;play_=nullptr;next_=nullptr;
         snapshot_=MediaSnapshot{};commands_={};root_=nullptr;anchor_=nullptr;
     }

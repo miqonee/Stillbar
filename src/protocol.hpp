@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include "behavior.hpp"
 #include <cstdint>
 #include <string>
 #include <algorithm>
@@ -7,13 +8,19 @@
 
 namespace islands {
 inline constexpr std::uint32_t protocol_magic = 0x54424953;
-inline constexpr std::uint32_t protocol_version = 11;
+inline constexpr std::uint32_t protocol_version = 12;
 inline constexpr CLSID provider_id{0xa8a50f94, 0x9f11, 0x4f91, {0x97, 0x42, 0x62, 0xe7, 0xae, 0xc4, 0x81, 0xbd}};
-enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media };
+enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media, sleep_timer };
 enum class Phase : LONG { waiting, attached, probing, verified, active, disabled, failed };
 enum class AppearanceMode : std::uint32_t { player_only, islands };
 
+struct MonitorRule {wchar_t device[32]{}; Number profile=0;};
 struct Settings {
+    Behavior behavior;
+    wchar_t preferred[256]{}, player_device[32]{}, rules[512]{};
+    MonitorRule displays[8]{};
+    Number wallpaper_color=0, on_battery=0, night=0;
+
     double radius = 12;
     double inset = 4;
     double opacity = .9;
@@ -35,6 +42,9 @@ struct Settings {
     double opacities[3]{.9, .9, .9};
 };
 inline Settings normalize(Settings value) {
+    validate(value.behavior);
+    value.preferred[255]=value.player_device[31]=value.rules[511]=0;
+    for(auto& d:value.displays){d.device[31]=0;if(d.profile>6)d.profile=0;}
     const auto limit=[](double number,double low,double high,double fallback){return std::isfinite(number)?std::clamp(number,low,high):fallback;};
     value.radius=limit(value.radius,0,24,12);value.inset=limit(value.inset,0,16,4);value.opacity=limit(value.opacity,0,1,.9);
     value.animation_ms=std::min(value.animation_ms,400u);value.advanced=value.advanced?1:0;
@@ -51,9 +61,19 @@ inline Settings normalize(Settings value) {
 }
 
 struct MediaRequest {std::uint64_t source=0;std::int64_t position=0;std::uint64_t revision=0;};
+struct LiveState {
+    wchar_t alert[128]{}, lyric[224]{}, next_lyric[224]{};
+    std::uint64_t until=0, attention_until=0;
+    LONG level=-1, muted=0;
+};
 struct SharedState {
     std::uint32_t magic = protocol_magic;
     std::uint32_t version = protocol_version;
+    volatile LONG live_sequence=0;
+    LiveState live;
+    volatile LONG wheel_delta=0, pause_completed=0, open_source=0;
+    wchar_t current_app[256]{}, current_title[256]{}, current_artist[256]{};
+    volatile LONG progress=-1, accent=0, position_ms=0;
     DWORD controller_pid = 0;
     DWORD explorer_pid = 0;
     volatile LONG command = static_cast<LONG>(Command::none);

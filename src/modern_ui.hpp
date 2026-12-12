@@ -33,8 +33,26 @@ inline void stroke(HDC dc,RECT rect,int radius,COLORREF color,int width=1){
 }
 inline bool keyboard_focus(HWND window){return GetFocus()==window && !(SendMessageW(window,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);}
 inline bool hovered(HWND window){POINT point{};RECT rect{};GetCursorPos(&point);ScreenToClient(window,&point);GetClientRect(window,&rect);return PtInRect(&rect,point)!=FALSE;}
+inline void fallback_icon(HDC dc,RECT box,UINT item,COLORREF ink,int dpi){
+    const int x=(box.left+box.right)/2,y=(box.top+box.bottom)/2;
+    const auto s=[&](int n){return MulDiv(n,dpi,96);};
+    const auto pen=CreatePen(PS_SOLID,s(1),ink);const auto prev=SelectObject(dc,pen),brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    const auto line=[&](int a,int b,int c,int d){MoveToEx(dc,x+s(a),y+s(b),nullptr);LineTo(dc,x+s(c),y+s(d));};
+    const auto circle=[&](int a,int b,int r){Ellipse(dc,x+s(a-r),y+s(b-r),x+s(a+r+1),y+s(b+r+1));};
+    switch(item){
+    case 60:RoundRect(dc,x-s(8),y-s(5),x+s(9),y+s(6),s(4),s(4));line(-8,2,8,2);break;
+    case 61:for(int j=-1;j<=1;++j)RoundRect(dc,x+s(j*6-2),y-s(4),x+s(j*6+3),y+s(5),s(3),s(3));break;
+    case 62:circle(-4,5,2);circle(4,3,2);line(-2,5,-2,-5);line(-2,-5,6,-7);line(6,-7,6,3);break;
+    case 63:circle(0,0,7);circle(0,0,3);break;
+    case 64:circle(0,0,7);line(-7,0,7,0);Ellipse(dc,x-s(3),y-s(7),x+s(4),y+s(8));break;
+    case 65:line(-6,-3,0,2);line(0,2,6,-3);line(-7,6,8,6);break;
+    case 66:line(-6,0,0,-6);line(0,-6,6,0);line(6,0,0,6);line(0,6,-6,0);line(4,-6,10,-6);line(7,-9,7,-3);break;
+    case 67:circle(0,-4,3);Arc(dc,x-s(7),y+s(1),x+s(8),y+s(13),x+s(7),y+s(7),x-s(7),y+s(7));break;
+    }
+    SelectObject(dc,brush);SelectObject(dc,prev);DeleteObject(pen);
+}
 inline void button(DRAWITEMSTRUCT const& item,Palette const& palette,HFONT font,HFONT symbols,int page,int dpi){
-    const auto px=[&](int value){return MulDiv(value,dpi,96);};const bool nav=item.CtlID>=60 && item.CtlID<=64,selected=nav && static_cast<int>(item.CtlID-60)==page;
+    const auto px=[&](int value){return MulDiv(value,dpi,96);};const bool nav=item.CtlID>=60 && item.CtlID<=67,selected=nav && static_cast<int>(item.CtlID-60)==page;
     const bool pressed=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0,primary=item.CtlID==10 || item.CtlID==57 || item.CtlID==75 || item.CtlID==85 || item.CtlID==88;
     const bool sidebar=nav || item.CtlID==14 || item.CtlID==88;wchar_t parent_type[64]{};GetClassNameW(GetParent(item.hwndItem),parent_type,64);
     auto rect=item.rcItem;const auto background=sidebar?palette.sidebar:!wcscmp(parent_type,L"Stillbar.SettingsPage")?palette.card:palette.background;
@@ -55,7 +73,12 @@ inline void button(DRAWITEMSTRUCT const& item,Palette const& palette,HFONT font,
         GetWindowTextW(item.hwndItem,value.data(),static_cast<int>(value.size()));
         DrawTextW(item.hDC,value.c_str(),-1,&rect,DT_NOPREFIX|DT_SINGLELINE|DT_VCENTER|DT_PATH_ELLIPSIS|DT_END_ELLIPSIS);
     }else if(nav){
-        const wchar_t* icons[]{L"\xE7F4",L"\xE8A9",L"\xE8D6",L"\xE713",L"\xE774"};auto icon=rect;icon.left+=px(15);icon.right=icon.left+px(22);SelectObject(item.hDC,symbols);DrawTextW(item.hDC,icons[item.CtlID-60],-1,&icon,DT_CENTER|DT_VCENTER|DT_SINGLELINE);SelectObject(item.hDC,font);rect.left+=px(48);
+        const wchar_t* icons[]{L"\xE7F4",L"\xE8A9",L"\xE8D6",L"\xE713",L"\xE774",L"\xE70D",L"\xE790",L"\xE77B"};auto icon=rect;icon.left+=px(15);icon.right=icon.left+px(22);SelectObject(item.hDC,symbols);
+        WORD glyph=0;
+        if(GetGlyphIndicesW(item.hDC,icons[item.CtlID-60],1,&glyph,GGI_MARK_NONEXISTING_GLYPHS)==1 && glyph && glyph!=0xffff)
+            DrawTextW(item.hDC,icons[item.CtlID-60],-1,&icon,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        else fallback_icon(item.hDC,icon,item.CtlID,GetTextColor(item.hDC),dpi);
+        SelectObject(item.hDC,font);rect.left+=px(48);
         if(selected){auto mark=rect;mark.left=item.rcItem.left+px(2);mark.right=mark.left+px(3);mark.top+=px(12);mark.bottom-=px(12);rounded(item.hDC,mark,px(2),palette.accent,palette.accent);}
         DrawTextW(item.hDC,caption,-1,&rect,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     }else DrawTextW(item.hDC,caption,-1,&rect,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

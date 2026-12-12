@@ -17,7 +17,8 @@ class IslandSurface {
     surface_composition::ShapeVisual outline_{nullptr};
     surface_composition::SpriteVisual tint_{nullptr};
     surface_composition::ContainerVisual layers_{nullptr};
-    surface_composition::CompositionColorBrush stroke_{nullptr};
+    surface_composition::CompositionColorBrush stroke_{nullptr},color_brush_{nullptr};
+    winrt::Windows::UI::Color last_color_{};
     surface_composition::CompositionEffectBrush blur_brush_{nullptr};
     surface_xaml::Media::Brush blur_paint_{nullptr};
     Spring width_,anchor_motion_;
@@ -40,12 +41,21 @@ public:
         layers_.Children().InsertAtTop(tint_);layers_.Children().InsertAtTop(outline_);Preview::SetElementChildVisual(border_,layers_);
         border_.BorderThickness({0,0,0,0});border_.CornerRadius({0,0,0,0});
     }
-    void material(winrt::Windows::UI::Color color,double opacity,float blur) {
+    void material(winrt::Windows::UI::Color color,double opacity,float blur,bool animate=false) {
         if(blur>0 && winrt::Windows::UI::ViewManagement::UISettings{}.AdvancedEffectsEnabled()){
             if(!blur_brush_){blur_brush_=make_backdrop_blur(visual_.Compositor(),blur);blur_paint_=winrt::make<BackdropPaint>(blur_brush_);}
             blur_brush_.Properties().InsertScalar(L"Blur.StandardDeviation",blur);blur_paint_.Opacity(blur_strength(blur));border_.Background(blur_paint_);
         }else border_.Background(nullptr);
-        color.A=255;tint_.Opacity(static_cast<float>(opacity));tint_.Brush(visual_.Compositor().CreateColorBrush(color));
+        color.A=255;tint_.Opacity(static_cast<float>(opacity));
+        if(!color_brush_){
+            color_brush_=visual_.Compositor().CreateColorBrush(color);tint_.Brush(color_brush_);
+        }else if(color!=last_color_ && animate){
+            const auto fade=visual_.Compositor().CreateColorKeyFrameAnimation();
+            fade.InsertExpressionKeyFrame(0,L"this.StartingValue");fade.InsertKeyFrame(1,color);
+            fade.Duration(std::chrono::milliseconds(320));fade.StopBehavior(surface_composition::AnimationStopBehavior::SetToFinalValue);
+            color_brush_.StartAnimation(L"Color",fade);
+        }else if(!animate)color_brush_.Color(color);
+        last_color_=color;
     }
     void style(double radius,winrt::Windows::UI::Color color,double opacity) {
         radius_=radius;
@@ -88,7 +98,7 @@ public:
     void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};}
     void close() noexcept {
         stop();try{if(border_){border_.Background(nullptr);surface_xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(border_,nullptr);}if(visual_)visual_.Clip(nullptr);}catch(...){}
-        border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;
+        border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;color_brush_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;
     }
     std::wstring describe()const {
         const auto now=Clock::now();const double width=width_.at(now).position,anchor=anchor_motion_.at(now).position;

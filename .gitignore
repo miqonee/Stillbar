@@ -6,6 +6,7 @@ artifacts/
 *.obj
 *.res
 settings.ini
+Stillbar.recovery.ini
 settings.before-update.ini
 settings.before-import.ini
 .tools/

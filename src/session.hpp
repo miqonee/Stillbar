@@ -157,6 +157,7 @@ public:
         if(state_ && state_->cleanup_complete && !module_resident())stop_error_=S_OK;
         return stop_error_;
     }
+    SharedState* shared()const noexcept{return state_;}
     bool connected()const{return state_!=nullptr;}
     Phase phase()const{return FAILED(failure_)?Phase::failed:(state_?static_cast<Phase>(state_->phase):Phase::disabled);}
     HRESULT result()const{return FAILED(failure_)?failure_.load():(state_?state_->result:S_OK);}

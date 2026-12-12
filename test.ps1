@@ -20,7 +20,7 @@ foreach($asset in @($setup.FullName,$zipPath)){
 }
 $zip=[IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
-    $expected=@('Stillbar.exe','Stillbar.Core.dll','Stillbar.BrowserHost.exe','LICENSE','README.md')
+    $expected=@('Stillbar.exe','Stillbar.Core.dll','Stillbar.BrowserHost.exe','LICENSE','README.md','README.ru.md')
     $expected+=@('background.js','content.js','page.js','manifest.json','popup.html','popup.js','icon128.png') | ForEach-Object {"browser-extension/$_"}
     if(Compare-Object $expected @($zip.Entries | ForEach-Object {$_.FullName.Replace('\','/')})){throw 'Unexpected ZIP contents'}
     foreach($entry in $zip.Entries){
@@ -41,6 +41,14 @@ New-Item -ItemType Directory -Path $tests | Out-Null
 Push-Location $tests
 try {
     $flags=@('/nologo','/std:c++20','/EHsc','/W4','/WX','/MT','/utf-8','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00',"/I$PSScriptRoot\src")
+    & node --test "$PSScriptRoot\tests\browser_focus.test.cjs"
+    if($LASTEXITCODE){throw 'Browser focus tests failed'}
+    foreach($suite in @('behavior_tests','settings_tests')){
+        & cl.exe @flags "$PSScriptRoot\tests\$suite.cpp" "/Fe:$suite.exe" /link user32.lib advapi32.lib
+        if($LASTEXITCODE){throw "$suite compilation failed"}
+        & ".\$suite.exe"
+        if($LASTEXITCODE){throw "$suite failed"}
+    }
     & cl.exe @flags "$PSScriptRoot\tests\settings.cpp" /Fe:settings-test.exe /link advapi32.lib
     if($LASTEXITCODE){throw 'Settings test compilation failed'}
     & .\settings-test.exe $tests

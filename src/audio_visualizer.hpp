@@ -22,6 +22,9 @@ class AudioVisualizer : public std::enable_shared_from_this<AudioVisualizer> {
     std::function<void(bool)> request_;
     std::function<float()> sample_;
     AudioHistory history_;
+    unsigned style_=0;
+    wave_comp::ShapeVisual bars_{nullptr};
+    std::vector<wave_comp::CompositionRoundedRectangleGeometry> columns_;
     winrt::Windows::UI::Color accent_{};
     bool enabled_=false,open_=false,running_=false,closed_=false,dark_=true;
     std::uint64_t ticks_=0;
@@ -30,7 +33,7 @@ class AudioVisualizer : public std::enable_shared_from_this<AudioVisualizer> {
     HRESULT error_=S_OK;
 
     void drift() {
-        if(!running_ || width_<=0)return;
+        if(!running_ || width_<=0 || style_)return;
         constexpr int durations[]{8500,12000,10000};
         for(std::size_t index=0;index<waves_.size();++index){
             auto animation=layer_.Compositor().CreateScalarKeyFrameAnimation();
@@ -44,7 +47,9 @@ class AudioVisualizer : public std::enable_shared_from_this<AudioVisualizer> {
         layer_.Size(size);state_.InsertScalar(L"Width",width_);state_.InsertScalar(L"Height",height_);
         auto clip=layer_.Compositor().CreateRectangleClip();clip.Right(width_);clip.Bottom(height_);const auto corner=static_cast<float>(radius_);
         clip.TopLeftRadius({corner,corner});clip.TopRightRadius({corner,corner});clip.BottomLeftRadius({corner,corner});clip.BottomRightRadius({corner,corner});layer_.Clip(clip);
-        for(auto& wave:waves_)wave.Size({width_*2,height_});if(width_changed)drift();
+        bars_.Size(size);bars_.IsVisible(style_!=0);
+        for(auto& wave:waves_){wave.Size({width_*2,height_});wave.IsVisible(!style_);if(style_)wave.StopAnimation(L"Offset.X");}
+        if(width_changed || running_)drift();
     }
     void initialize() {
         using Preview=winrt::Windows::UI::Xaml::Hosting::ElementCompositionPreview;
@@ -59,6 +64,12 @@ class AudioVisualizer : public std::enable_shared_from_this<AudioVisualizer> {
             auto offset=compositor.CreateExpressionAnimation(L"Vector2(0, State.Height * (1 - State.Level))");offset.SetReferenceParameter(L"State",state_);shape.StartAnimation(L"Offset",offset);
             waves_[index]=compositor.CreateShapeVisual();waves_[index].Shapes().Append(shape);layer_.Children().InsertAtTop(waves_[index]);
         }
+        bars_=compositor.CreateShapeVisual();
+        for(int i=0;i<27;++i){
+            auto column=compositor.CreateRoundedRectangleGeometry();columns_.push_back(column);
+            auto shape=compositor.CreateSpriteShape(column);shape.FillBrush(colors_[0]);bars_.Shapes().Append(shape);
+        }
+        layer_.Children().InsertAtTop(bars_);
         Preview::SetElementChildVisual(host_,layer_);resize();
         timer_=winrt::Windows::UI::Xaml::DispatcherTimer{};timer_.Interval(std::chrono::milliseconds(33));const auto weak=weak_from_this();
         tick_=timer_.Tick([weak](auto&&,auto&&){if(auto self=weak.lock();self && self->running_)try{self->peak_=self->sample_?self->sample_():0;++self->ticks_;self->draw(self->history_.update(self->peak_).back());}catch(...){self->error_=winrt::to_hresult();self->enabled_=false;try{self->update();}catch(...){}}});
@@ -74,6 +85,17 @@ class AudioVisualizer : public std::enable_shared_from_this<AudioVisualizer> {
         }
     }
     void draw(float level) {
+        if(style_){
+            const auto& history=history_.values();
+            const float step=width_/27.f;
+            for(int i=0;i<27;++i){
+                const auto sample=history[8-std::abs(i-13)*8/13];
+                const float size=std::max(1.f,step*.58f),y=height_*(.06f+.65f*sample);
+                const auto& column=columns_[i];column.CornerRadius({size/2,size/2});
+                column.Size({size,style_==1?y:size});column.Offset({step*(i+.21f),height_-y});
+            }
+            return;
+        }
         const float target=.5f+.5f*(level<.002f?0:std::sqrt(level));if(std::abs(target-target_)<.002f)return;target_=target;
         auto animation=layer_.Compositor().CreateScalarKeyFrameAnimation();animation.InsertExpressionKeyFrame(0,L"this.StartingValue");animation.InsertKeyFrame(1,target_,layer_.Compositor().CreateCubicBezierEasingFunction({.2f,0},{.2f,1}));animation.Duration(std::chrono::milliseconds(75));state_.StartAnimation(L"Level",animation);
     }
@@ -91,8 +113,8 @@ public:
     }
     auto element()const{return host_;}
     void color(winrt::Windows::UI::Color value,bool dark)noexcept{if(value==accent_ && dark==dark_)return;accent_=value;dark_=dark;try{tint();}catch(...){error_=winrt::to_hresult();}}
-    void configure(bool enabled,winrt::Windows::UI::Color color,double radius,bool dark)noexcept {
-        try{enabled_=enabled;accent_=color;radius_=radius;dark_=dark;update();tint();resize();}catch(...){error_=winrt::to_hresult();enabled_=false;try{update();}catch(...){}}
+    void configure(bool enabled,winrt::Windows::UI::Color color,double radius,bool dark,unsigned style)noexcept {
+        try{style_=style;enabled_=enabled;accent_=color;radius_=radius;dark_=dark;update();tint();resize();}catch(...){error_=winrt::to_hresult();enabled_=false;try{update();}catch(...){}}
     }
     void open(bool value)noexcept{try{open_=value;update();}catch(...){error_=winrt::to_hresult();enabled_=false;try{update();}catch(...){}}}
     void close()noexcept {

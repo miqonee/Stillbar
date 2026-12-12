@@ -61,5 +61,15 @@ function Assert-StillbarSettingsWindow([IntPtr]$Window,[string]$Ini){
     [StillbarTestWindow]::Click([StillbarTestWindow]::GetDlgItem($Window,64))
     Assert-StillbarCopy 89 'browser://extensions'
     Assert-StillbarCopy 83 (Join-Path $env:LOCALAPPDATA 'Stillbar\Browser\Extension')
+    foreach($id in 65,66,67){
+        [StillbarTestWindow]::Click([StillbarTestWindow]::GetDlgItem($Window,$id))
+        if(![StillbarTestWindow]::IsWindowVisible([StillbarTestWindow]::GetDlgItem($page,490))){
+            throw "Missing taskbar preview on page $id"
+        }
+        if($id -eq 65 -and ![StillbarTestWindow]::IsWindowVisible([StillbarTestWindow]::GetDlgItem($page,600))){
+            throw 'Missing auto-hide mode selector'
+        }
+    }
+    Write-Output 'PASS: auto-hide, effects and profiles pages after upgrade'
     Write-Output 'PASS: original slider values and click-to-copy for settings, extensions URL and expanded folder'
 }

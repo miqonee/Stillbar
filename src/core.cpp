@@ -64,6 +64,8 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     bool discovery_finished = false;
     bool applied_checked = false;
     std::shared_ptr<islands::IslandsView> view;
+    std::vector<wux::FrameworkElement> extra_frames;
+    std::vector<std::shared_ptr<islands::IslandsView>> views;
     std::shared_ptr<islands::MediaService> media;
     std::vector<std::shared_ptr<islands::AsyncTasks>> tasks;
 
@@ -110,7 +112,13 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             for(const auto& weak:candidates)if(const auto candidate=weak.get()){
                 const auto tree=islands::resolve_taskbar_tree(candidate);
                 if(tree.ready()){
-                    frame=candidate;discovery_finished=true;stop_readiness();probe(tree.grid);return;
+                    const auto count=islands::taskbars().size();
+                    if(count>1 && std::chrono::steady_clock::now()-readiness_started<std::chrono::milliseconds(450))return;
+                    frame=candidate;
+                    for(const auto& other:candidates)if(auto next=other.get();next && next!=frame && next.XamlRoot()!=frame.XamlRoot()){
+                        if(islands::resolve_taskbar_tree(next).ready())extra_frames.push_back(next);
+                    }
+                    discovery_finished=true;stop_readiness();probe(tree.grid);return;
                 }
                 missing_part=tree.missing();
             }
@@ -173,7 +181,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             if(!root)return;
             dump_tree(root,output,root);
             output<<L"discovery checks="<<readiness_checks<<L" missing="<<missing_part<<L" composition_diag_disabled_reads="<<islands::element_diagnostics::reads.load()<<L" registry_imports_restored="<<islands::element_diagnostics::imports_restored.load()<<L"\n";
-            if(view)output<<view->describe()<<L"\n";
+            for(const auto& item:views)output<<islands::monitor_info(item->taskbar()).szDevice<<L" "<<item->describe()<<L"\n";
         }catch(...){}
     }
     void finish_probe() {
@@ -226,18 +234,54 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     void restore() noexcept {
         stop_readiness();
         if(media){media->close();media.reset();}
-        if(view){view->close();view.reset();}
+        for(auto& item:views)item->close();
+        views.clear();view.reset();
         try { if(timer){timer.Stop();if(tick_token.value)timer.Tick(tick_token);} if(storyboard)storyboard.Stop(); } catch(...) {}
         tick_token={};
     }
+    void configure_views(islands::Settings settings) {
+        settings=islands::normalize(settings);
+        if(views.empty())return;
+        view=views.front();
+        for(const auto& item:views)if(islands::monitor_info(item->taskbar()).dwFlags&MONITORINFOF_PRIMARY)view=item;
+        for(const auto& item:views){
+            const auto mi=islands::monitor_info(item->taskbar());
+            if(settings.player_device[0] && !_wcsicmp(settings.player_device,mi.szDevice))view=item;
+        }
+        for(const auto& item:views){
+            const auto mi=islands::monitor_info(item->taskbar());
+            item->player_screen(item==view);
+            item->apply(islands::appearance(settings,mi.szDevice));
+        }
+        if(media)media->prefer(settings.preferred);
+    }
+    static HWND match_bar(wux::FrameworkElement candidate,std::vector<HWND>& bars) {
+        auto selected=bars.begin();
+        const auto root=candidate.XamlRoot();
+        auto best=std::numeric_limits<double>::max();
+        HMONITOR peer_monitor=nullptr;
+        try{
+            if(auto peer=wux::Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(candidate)){
+                const auto box=peer.GetBoundingRectangle();
+                if(box.Width>0 && box.Height>0)peer_monitor=MonitorFromPoint({static_cast<LONG>(box.X+box.Width/2),static_cast<LONG>(box.Y+box.Height/2)},MONITOR_DEFAULTTONULL);
+            }
+        }catch(...){}
+        for(auto it=bars.begin();it!=bars.end();++it){
+            RECT r{};if(!GetWindowRect(*it,&r))continue;
+            if(peer_monitor && peer_monitor==MonitorFromWindow(*it,MONITOR_DEFAULTTONULL)){selected=it;break;}
+            const auto score=std::abs(root.Size().Width*root.RasterizationScale()-(r.right-r.left))+std::abs(GetDpiForWindow(*it)-root.RasterizationScale()*96);
+            if(score<best){best=score;selected=it;}
+        }
+        const auto bar=*selected;bars.erase(selected);return bar;
+    }
     void enable_ui(islands::Settings settings) {
         if(!shared->probe_passed)winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
-        if(view){view->apply(islands::normalize(settings));return;}
+        if(view){configure_views(settings);return;}
         std::erase_if(tasks,[](const auto& group){return WaitForSingleObject(group->drained(),0)==WAIT_OBJECT_0;});
         const auto group=std::make_shared<islands::AsyncTasks>();tasks.push_back(group);
         const auto weak=weak_from_this();
         islands::MediaCommands commands;
-        commands.settings_process=shared->controller_pid;
+        commands.settings_process=shared->controller_pid;commands.shared=shared;
         commands.action=[weak](islands::MediaAction action){if(auto self=weak.lock();self && self->media)self->media->act(action);};
         commands.seek=[weak](std::int64_t position,std::uint64_t revision){if(auto self=weak.lock();self && self->media)self->media->seek(position,revision);};
         commands.select_source=[weak](std::uint64_t id){if(auto self=weak.lock();self && self->media)self->media->select_source(id);};
@@ -247,23 +291,48 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             const auto age=GetTickCount()-static_cast<DWORD>(self->shared->audio_tick);
             if(age<250)return std::clamp(static_cast<float>(self->shared->audio_level)/65535.f,0.f,1.f);
         }return 0.f;};
-        view=std::make_shared<islands::IslandsView>(frame,islands::normalize(settings),group,std::move(commands),[weak](HRESULT error){if(auto self=weak.lock()){self->restore();self->report(islands::Phase::failed,error,L"Taskbar layout update failed. Original taskbar restored.");}});
-        view->start();
+        auto bars=islands::taskbars();
+        auto attach=[&](wux::FrameworkElement candidate){
+            if(bars.empty())return;
+            commands.taskbar=match_bar(candidate,bars);
+            const auto mi=islands::monitor_info(commands.taskbar);
+            auto item=std::make_shared<islands::IslandsView>(candidate,islands::appearance(settings,mi.szDevice),group,commands,[weak](HRESULT error){
+                if(auto self=weak.lock()){self->restore();self->report(islands::Phase::failed,error,L"Taskbar layout update failed. Original taskbar restored.");}
+            });
+            views.push_back(item);item->start();
+        };
+        attach(frame);
+        for(const auto& candidate:extra_frames)attach(candidate);
+        if(views.empty())winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+        configure_views(settings);
         media=std::make_shared<islands::MediaService>(frame.Dispatcher(),group,[weak](islands::MediaSnapshot snapshot){if(auto self=weak.lock();self && self->view){
             std::wstring sources;
             for(const auto& source:snapshot.sources){auto title=source.title;for(auto& character:title)if(character==L'\t' || character==L'\r' || character==L'\n')character=L' ';sources+=std::to_wstring(source.id)+L"\t"+source.app_id+L"\t"+title+L"\n";}
-            InterlockedIncrement(&self->shared->media_sequence);self->shared->media_revision=snapshot.media_revision;self->shared->active_source=snapshot.active_source;wcsncpy_s(self->shared->media_sources,sources.c_str(),_TRUNCATE);MemoryBarrier();InterlockedIncrement(&self->shared->media_sequence);
-            self->view->media(std::move(snapshot));
+            InterlockedIncrement(&self->shared->media_sequence);self->shared->media_revision=snapshot.media_revision;self->shared->active_source=snapshot.active_source;
+            const auto ratio=snapshot.timeline.ratio(snapshot.timeline.current());
+            InterlockedExchange(&self->shared->progress,snapshot.available && snapshot.timeline.known_duration()?static_cast<LONG>(ratio*1000):-1);
+            self->shared->current_app[0]=0;
+            for(const auto& source:snapshot.sources)if(source.id==snapshot.active_source)wcsncpy_s(self->shared->current_app,source.app_id.c_str(),_TRUNCATE);
+            wcsncpy_s(self->shared->current_title,snapshot.title.c_str(),_TRUNCATE);
+            wcsncpy_s(self->shared->current_artist,snapshot.artist.c_str(),_TRUNCATE);
+            wcsncpy_s(self->shared->media_sources,sources.c_str(),_TRUNCATE);MemoryBarrier();InterlockedIncrement(&self->shared->media_sequence);
+            for(const auto& item:self->views)item->media(snapshot);
         }});
-        media->start();
+        media->prefer(settings.preferred);media->start();
         report(islands::Phase::active,S_OK,L"Native taskbar islands enabled. The media island follows the system's current media session.");
     }
     void execute(islands::Command requested,islands::Settings settings,LONG sequence,islands::MediaRequest media_request={}) noexcept {
         try {
             if(requested==islands::Command::enable)enable_ui(settings);
             else if(requested==islands::Command::disable){restore();report(islands::Phase::disabled,S_OK,L"The native taskbar is restored. Settings remain available.");}
-            else if(requested==islands::Command::apply){if(view)view->apply(islands::normalize(settings));}
+            else if(requested==islands::Command::apply){if(view)configure_views(settings);}
             else if(requested==islands::Command::inspect)inspect_tree();
+            else if(requested==islands::Command::sleep_timer && media){
+                const auto weak=weak_from_this();
+                media->schedule(static_cast<unsigned>(std::clamp<std::int64_t>(media_request.position,0,60)),[weak]{
+                    if(auto self=weak.lock())InterlockedExchange(&self->shared->pause_completed,1);
+                });
+            }
             else if(requested==islands::Command::expand_media){if(view)view->expand_player();}
             else if(requested==islands::Command::preview_media){if(view)view->expand_player(true);}
             else if(requested==islands::Command::select_media_source){if(media)media->select_source(media_request.source);}
@@ -275,7 +344,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     void stop_ui() noexcept {
         restore();
         for(const auto& group:tasks)group->close();
-        frame=nullptr;grid=nullptr;timer=nullptr;storyboard=nullptr;original_local=nullptr;
+        extra_frames.clear();frame=nullptr;grid=nullptr;timer=nullptr;storyboard=nullptr;original_local=nullptr;
         winrt::clear_factory_cache();
         SetEvent(restored.get());
     }

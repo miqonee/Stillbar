@@ -158,6 +158,7 @@ FunctionEnd
     !insertmacro ${Action} "browser-extension\icon128.png"
     !insertmacro ${Action} "LICENSE"
     !insertmacro ${Action} "README.md"
+    !insertmacro ${Action} "README.ru.md"
 !macroend
 !macro Extract FileName
     File "/oname=${FileName}" "${PAYLOAD}\${FileName}"

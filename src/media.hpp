@@ -1,5 +1,6 @@
 #pragma once
 #include "async_tasks.hpp"
+#include "protocol.hpp"
 #include "media_timeline.hpp"
 #include "media_selection.hpp"
 #include "media_lifecycle.hpp"
@@ -37,6 +38,8 @@ struct MediaSnapshot {
 enum class MediaAction {previous,toggle,next};
 struct MediaCommands {
     DWORD settings_process=0;
+    HWND taskbar=nullptr;
+    SharedState* shared=nullptr;
     std::function<void(MediaAction)> action;
     std::function<void(std::int64_t,std::uint64_t)> seek;
     std::function<void(std::uint64_t)> select_source;
@@ -71,6 +74,13 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
     std::atomic_bool closed_{false},refresh_queued_{false},metadata_requested_{false};
     bool browsing_=false,starting_=false;
     MediaVisibility visibility_;
+    std::wstring preferred_;
+    winrt::Windows::UI::Xaml::DispatcherTimer sleep_{nullptr};
+    winrt::event_token sleep_tick_{};
+    std::wstring sleep_track_;
+    std::uint64_t sleep_source_=0;
+    bool end_of_track_=false;
+    std::function<void()> finished_;
 
     Source* find_source(std::uint64_t id){for(auto& source:sources_)if(source.info.id==id)return &source;return nullptr;}
     void publish() {
@@ -250,6 +260,14 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
                 }catch(...){retry(winrt::to_hresult());}
                 observations.push_back(info);states.push_back(observed);candidates.push_back({source.info.id,playing,resumable});if(source.session==system_current)current_id=source.info.id;if(source.session==session_)previous_id=source.info.id;
             }
+            if(!selected_source_ && !preferred_.empty()){
+                for(const auto& candidate:candidates)if(candidate.playing){
+                    const auto match=find_source(candidate.id);
+                    if(match && !_wcsicmp(match->info.app_id.c_str(),preferred_.c_str())){
+                        current_id=candidate.id;break;
+                    }
+                }
+            }
             const auto selection=choose_media_source(candidates,selected_source_,current_id,previous_id);selected_source_=selection.requested;
             snapshot_.active_source=selection.active;
             Session current{nullptr};if(const auto selected=find_source(selection.active))current=selected->session;
@@ -277,6 +295,40 @@ public:
         try{auto request=Manager::RequestAsync();work.track(request);auto manager=co_await request;if(closed_)co_return;if(!manager)throw winrt::hresult_error(E_PENDING);manager_=manager;refresh(true);
         }catch(...){if(!closed_)retry(winrt::to_hresult(),true);}starting_=false;
     }
+    void prefer(const wchar_t* app){
+        if(preferred_==app)return;
+        preferred_=app;
+        if(manager_)queue_refresh(false);
+    }
+    void schedule(unsigned minutes,std::function<void()> finished){
+        if(sleep_)sleep_.Stop();
+        finished_=std::move(finished);
+        if(!minutes)return;
+        end_of_track_=minutes==1;
+        if(end_of_track_ && (!snapshot_.visible || !snapshot_.timeline.known_duration()))return;
+        sleep_track_=snapshot_.title;sleep_source_=snapshot_.active_source;
+        if(!sleep_){
+            sleep_=winrt::Windows::UI::Xaml::DispatcherTimer{};
+            sleep_tick_=sleep_.Tick([weak=weak_from_this()](auto&&,auto&&){
+                if(const auto self=weak.lock();self && !self->closed_){
+                    const auto& track=self->snapshot_;
+                    if(self->end_of_track_ && track.active_source==self->sleep_source_ &&
+                       track.title==self->sleep_track_ && track.visible && track.timeline.known_duration() &&
+                       track.timeline.current()<track.timeline.end-1500000)return;
+                    self->sleep_.Stop();
+                    if(track.playing && (!self->end_of_track_ || track.active_source==self->sleep_source_))self->pause();
+                    if(self->finished_)self->finished_();
+                }
+            });
+        }
+        sleep_.Interval(end_of_track_?std::chrono::milliseconds(125):std::chrono::milliseconds(minutes*60000LL));sleep_.Start();
+    }
+    winrt::fire_and_forget pause(){
+        const auto held=shared_from_this();auto work=tasks_->begin();if(!work)co_return;
+        try{if(session_ && snapshot_.playing && session_.GetPlaybackInfo().Controls().IsPauseEnabled()){
+            auto operation=session_.TryPauseAsync();work.track(operation);co_await operation;
+        }}catch(...){}
+    }
     void browse_sources(bool enabled)noexcept{try{if(closed_)return;browsing_=enabled;if(enabled){sync_sources();publish();for(auto& source:sources_)if(source.session!=session_)load_source_title(source.info.id);}}catch(...){}}
     void select_source(std::uint64_t id)noexcept{try{if(closed_)return;if(id && !find_source(id))return;++snapshot_.source_requests;selected_source_=id;refresh(true);}catch(...){}}
     void seek_elapsed(std::int64_t elapsed,std::uint64_t revision,std::uint64_t source) {
@@ -300,6 +352,7 @@ public:
     }
     void close() noexcept {
         closed_=true;++generation_;detach_session();
+        try{if(sleep_){sleep_.Stop();sleep_.Tick(sleep_tick_);}}catch(...){}sleep_=nullptr;finished_={};
         try{if(manager_ && current_token_.value)manager_.CurrentSessionChanged(current_token_);}catch(...){}
         try{if(manager_ && sessions_token_.value)manager_.SessionsChanged(sessions_token_);}catch(...){}
         try{if(loss_timer_){loss_timer_.Stop();loss_timer_.Tick(loss_tick_);}}catch(...){}

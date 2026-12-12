@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <cerrno>
 #include <limits>
+#include "desktop_services.hpp"
+#include "edge.hpp"
 
 namespace {
 constexpr wchar_t window_class[]=L"Stillbar.Settings";
@@ -29,7 +31,7 @@ constexpr UINT copy_timer=5;
 constexpr UINT release_interval_ms=60*60*1000;
 constexpr UINT reload_message=WM_APP+33;
 constexpr UINT show_message=WM_APP+34;
-constexpr UINT enable_id=10,disable_id=11,advanced_id=12,autostart_id=13,exit_id=14,mode_id=15,compact_id=16,outline_id=17,tabs_id=18,popup_outline_id=19,visualizer_id=55,preview_id=57;
+constexpr UINT enable_id=10,disable_id=11,advanced_id=12,autostart_id=13,exit_id=14,mode_id=15,compact_id=16,outline_id=17,popup_outline_id=19,visualizer_id=55,preview_id=57;
 LRESULT CALLBACK page_proc(HWND,UINT,WPARAM,LPARAM);
 struct Slider {HWND label=nullptr,track=nullptr,value=nullptr;int minimum=0,maximum=0;};
 struct App {
@@ -44,7 +46,7 @@ struct App {
     std::unique_ptr<islands::Session> session;
     std::array<Slider,16> sliders{};
     std::array<HWND,3> island_labels{};
-    bool wanted=false,background=false;
+    bool wanted=false,background=false,dirty=false;
     HRESULT local_error=S_OK;
     islands::WindowsEnvironment environment=islands::windows_environment();
     std::wstring local_detail,last_report;
@@ -65,13 +67,16 @@ struct App {
     void update_values() {
         for(int index=0;index<16;++index){const int value=static_cast<int>(SendMessageW(sliders[index].track,TBM_GETPOS,0,0));const bool blur=index==10 || index==13;const auto suffix=index==2 || (index>=7 && index<=9) || index==12 || blur?L"%":index==3?L" мс":L" DIP";const auto text=std::to_wstring(blur?MulDiv(value,100,48):value)+suffix;SetWindowTextW(sliders[index].value,text.c_str());}
     }
+#include "preferences.inc"
+#include "controller.inc"
+#include "preview.inc"
 #include "settings_ui.inc"
     void update_status() {
         const auto phase=session?session->phase():islands::Phase::disabled;
         const auto error=FAILED(local_error)?local_error:session?session->result():S_OK;
-        const wchar_t* label=L"Отключено — штатная панель Windows";
+        std::wstring label=L"Отключено — штатная панель Windows";
         if(phase==islands::Phase::waiting || phase==islands::Phase::attached || phase==islands::Phase::probing)label=L"Проверка совместимости и обратимости…";
-        else if(phase==islands::Phase::active)label=settings.mode==islands::AppearanceMode::islands?L"Включены три островка":settings.compact_background?L"Включён плеер и тонкий фон панели":L"Включён только плеер — штатное оформление сохранено";
+        else if(phase==islands::Phase::active)label=active_profile?L"Профиль · "+std::wstring(islands::profile_names[active_profile]):settings.mode==islands::AppearanceMode::islands?L"Включены три островка":settings.compact_background?L"Включён плеер и тонкий фон панели":L"Включён только плеер — штатное оформление сохранено";
         std::wstring text=label;
         if(FAILED(error))text=environment.describe()+L": "+(FAILED(local_error)?local_detail:session?session->detail():L"Ошибка настройки")+L" ["+islands::error_code(error)+L"]";
         const auto detail=environment.describe()+L" | "+(FAILED(local_error)?local_detail:session?session->detail():std::wstring(label));
@@ -91,7 +96,12 @@ struct App {
         if(FAILED(local_error)){local_detail=local_error==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)?L"Версии EXE и Core.dll не совпадают. Распакуйте комплект целиком.":L"Проверка Core.dll: файл отсутствует или не содержит версию комплекта.";update_status();return local_error;}
         if(session && session->phase()==islands::Phase::failed)session.reset();
         if(!session)session=std::make_unique<islands::Session>();
-        local_error=session->start(window,settings,module);local_detail=L"Создание канала управления Explorer.";wanted=SUCCEEDED(local_error);update_status();return local_error;
+        const auto active=effective();local_error=session->start(window,active,module);local_detail=L"Создание канала управления Explorer.";wanted=SUCCEEDED(local_error);update_status();return local_error;
+    }
+    void save_pending(){
+        if(!dirty && !appearance_pending)return;
+        appearance_pending=!islands::save_settings(settings);
+        dirty=false;
     }
     void settings_changed() {
         settings.radius=static_cast<double>(SendMessageW(sliders[0].track,TBM_GETPOS,0,0));settings.inset=static_cast<double>(SendMessageW(sliders[1].track,TBM_GETPOS,0,0));settings.opacity=static_cast<double>(SendMessageW(sliders[2].track,TBM_GETPOS,0,0))/100.;settings.animation_ms=static_cast<std::uint32_t>(SendMessageW(sliders[3].track,TBM_GETPOS,0,0));
@@ -100,16 +110,16 @@ struct App {
         for(int index=0;index<3;++index){settings.radii[index]=static_cast<double>(SendMessageW(sliders[4+index].track,TBM_GETPOS,0,0));settings.opacities[index]=static_cast<double>(SendMessageW(sliders[7+index].track,TBM_GETPOS,0,0))/100.;}
         settings.island_blur=static_cast<std::uint32_t>(SendMessageW(sliders[13].track,TBM_GETPOS,0,0));settings.popup_gap=static_cast<double>(SendMessageW(sliders[14].track,TBM_GETPOS,0,0));settings.apps_width=static_cast<double>(SendMessageW(sliders[15].track,TBM_GETPOS,0,0));
         settings=islands::normalize(settings);update_values();
-        appearance_pending=!islands::save_settings(settings);
+        dirty=true;InvalidateRect(demo,nullptr,FALSE);
         SetTimer(window,apply_timer,60,nullptr);
     }
     void reload_settings(){
-        settings=islands::load_settings();const int values[]{static_cast<int>(settings.radius),static_cast<int>(settings.inset),islands::opacity_percent(settings.opacity),static_cast<int>(settings.animation_ms),static_cast<int>(settings.radii[0]),static_cast<int>(settings.radii[1]),static_cast<int>(settings.radii[2]),islands::opacity_percent(settings.opacities[0]),islands::opacity_percent(settings.opacities[1]),islands::opacity_percent(settings.opacities[2]),static_cast<int>(settings.popup_blur),static_cast<int>(settings.popup_radius),islands::opacity_percent(settings.popup_opacity),static_cast<int>(settings.island_blur),static_cast<int>(settings.popup_gap),static_cast<int>(settings.apps_width)};
+        dirty=false;appearance_pending=false;settings=islands::load_settings();const int values[]{static_cast<int>(settings.radius),static_cast<int>(settings.inset),islands::opacity_percent(settings.opacity),static_cast<int>(settings.animation_ms),static_cast<int>(settings.radii[0]),static_cast<int>(settings.radii[1]),static_cast<int>(settings.radii[2]),islands::opacity_percent(settings.opacities[0]),islands::opacity_percent(settings.opacities[1]),islands::opacity_percent(settings.opacities[2]),static_cast<int>(settings.popup_blur),static_cast<int>(settings.popup_radius),islands::opacity_percent(settings.popup_opacity),static_cast<int>(settings.island_blur),static_cast<int>(settings.popup_gap),static_cast<int>(settings.apps_width)};
         for(int index=0;index<16;++index)SendMessageW(sliders[index].track,TBM_SETPOS,TRUE,values[index]);
         SendMessageW(mode,CB_SETCURSEL,settings.mode==islands::AppearanceMode::islands?1:0,0);SendMessageW(compact,BM_SETCHECK,settings.compact_background?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(outline,BM_SETCHECK,settings.player_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(advanced,BM_SETCHECK,settings.advanced?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(apps_auto,BM_SETCHECK,settings.apps_autosize?BST_CHECKED:BST_UNCHECKED,0);
-        update_values();layout();if(session)session->send(islands::Command::apply,&settings);update_status();
+        load_options();apply_shortcuts();update_values();layout();apply_now();update_status();
     }
     void tray(DWORD action,bool notify=false) {
         NOTIFYICONDATAW data{sizeof(data)};
@@ -137,11 +147,16 @@ struct App {
             const auto label=L"Обновить до "+available->tag.substr(1);
             AppendMenuW(menu,updates.busy()?MF_GRAYED:MF_STRING,4,label.c_str());
         }
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        for(unsigned i=0;i<ARRAYSIZE(islands::profile_names);++i)
+            AppendMenuW(menu,MF_STRING|(settings.behavior.profile==i?MF_CHECKED:0),20+i,islands::profile_names[i]);
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,2,L"Отключить");
         AppendMenuW(menu,MF_STRING,3,L"Выход и восстановление панели");
         SetForegroundWindow(window);
         const auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
         DestroyMenu(menu);
+        if(selected>=20 && selected<20+static_cast<int>(ARRAYSIZE(islands::profile_names)))choose_profile(selected-20);
         switch(selected){
         case 1: ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);break;
         case 2: wanted=false;if(session)session->disable();break;
@@ -150,7 +165,7 @@ struct App {
         }
     }
     void exit() {
-        wanted=false;KillTimer(window,apply_timer);
+        wanted=false;KillTimer(window,apply_timer);save_pending();restore_edge();
         if(session){const auto result=session->stop();if(FAILED(result)){local_error=result;update_status();ShowWindow(window,SW_RESTORE);return;}session.reset();}
         DestroyWindow(window);
     }
@@ -176,10 +191,33 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     auto app=reinterpret_cast<App*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if(message==WM_NCCREATE){app=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);app->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(app));}
     if(!app)return DefWindowProcW(window,message,wparam,lparam);
+    if(message==app->shell_message && message && wparam==HSHELL_FLASH){app->events.live.attention_until=GetTickCount64()+3500;return 0;}
     if(message==app->taskbar_created && app->taskbar_created){app->tray(NIM_ADD);if(app->wanted){app->session.reset();app->enable_now();}return 0;}
     switch(message){
-    case WM_CREATE:app->create_controls();app->tray(NIM_ADD);return 0;
-    case islands::status_message:app->update_status();return 0;
+    case WM_CREATE:app->create_controls();app->tray(NIM_ADD);app->start_desktop();return 0;
+    case WM_DISPLAYCHANGE:app->display_deadline=GetTickCount64()+1000;return 0;
+    case WM_POWERBROADCAST:
+        if(wparam==PBT_POWERSETTINGCHANGE && lparam){
+            const auto& value=*reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
+            if(value.PowerSetting==App::brightness_guid && value.DataLength>=sizeof(DWORD)){
+                DWORD n=0;memcpy(&n,value.Data,sizeof(n));
+                if(n<=100 && app->events.brightness>=0 && n!=static_cast<DWORD>(app->events.brightness))app->events.notify(L"Яркость",n);
+                app->events.brightness=static_cast<int>(n);
+            }
+        }
+        return TRUE;
+    case WM_HOTKEY:
+        if(wparam==1 && app->session)app->session->send(islands::Command::expand_media);
+        if(wparam==2)app->choose_profile((app->settings.behavior.profile+1)%6);
+        return 0;
+    case WM_ENDSESSION:if(wparam){app->save_pending();app->restore_edge();}return 0;
+    case islands::status_message:
+        if(app->session){
+            const auto phase=app->session->phase();
+            if(phase==islands::Phase::active)app->sync_edge();
+            if(phase==islands::Phase::disabled || phase==islands::Phase::failed){app->restore_edge();app->sleep_index=0;SendMessageW(GetDlgItem(app->body,App::sleep_action),CB_SETCURSEL,0,0);}
+        }
+        app->update_status();return 0;
     case reload_message:app->reload_settings();return 0;
     case show_message:ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);return 0;
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLORLISTBOX:{const auto dc=reinterpret_cast<HDC>(wparam);const auto item=reinterpret_cast<HWND>(lparam);const bool content=GetParent(item)==app->body || message==WM_CTLCOLORLISTBOX;SetBkMode(dc,TRANSPARENT);SetBkColor(dc,content?app->palette.card:app->palette.background);SetTextColor(dc,!IsWindowEnabled(item) || item==app->subtitle || item==app->close_hint || item==app->visualizer_hint || item==app->popup_hint || item==app->page_hint?app->palette.muted:app->palette.text);return reinterpret_cast<LRESULT>(content?app->card_brush:app->background_brush);}
@@ -196,17 +234,23 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         }
         return 0;
     case WM_MOUSEWHEEL:app->scroll_page(0,GET_WHEEL_DELTA_WPARAM(wparam));return 0;
-    case WM_DRAWITEM:islands::modern::button(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam),app->palette,app->font,app->symbols,app->page,app->dpi);return TRUE;
-    case WM_HSCROLL:app->settings_changed();return 0;
+    case WM_DRAWITEM:if(wparam==App::demo_id){app->draw_preview(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam));return TRUE;}islands::modern::button(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam),app->palette,app->font,app->symbols,app->page,app->dpi);return TRUE;
+    case WM_HSCROLL:app->options_scroll(reinterpret_cast<HWND>(lparam));app->settings_changed();return 0;
     case WM_TIMER:
-        if(wparam==apply_timer){KillTimer(window,apply_timer);if(app->session)app->session->send(islands::Command::apply,&app->settings);app->update_status();}
+        if(wparam==App::preview_timer){
+            if(IsWindowVisible(app->demo))InvalidateRect(app->demo,nullptr,FALSE);
+            else{app->demo_start=0;KillTimer(window,App::preview_timer);}
+        }else if(wparam==App::desktop_timer)app->desktop_tick();
+        else if(wparam==apply_timer){KillTimer(window,apply_timer);app->save_pending();app->apply_now();app->update_status();}
         else if(wparam==browser_timer)app->browser_status();
         else if(wparam==update_timer)app->finish_update();
         else if(wparam==release_timer)app->check_for_updates();
         else if(wparam==copy_timer)app->clear_copy_feedback();
         return 0;
     case WM_COMMAND:
-        if(LOWORD(wparam)>=60 && LOWORD(wparam)<=64){
+        if(LOWORD(wparam)==App::demo_id){app->animate_preview();return 0;}
+        if(LOWORD(wparam)>=490){if(app->options_command(LOWORD(wparam),HIWORD(wparam)))app->settings_changed();return 0;}
+        if(LOWORD(wparam)>=60 && LOWORD(wparam)<=67){
             app->page=LOWORD(wparam)-60;app->scroll=0;app->layout(false);
             if(app->page==3)app->check_if_due();
             return 0;
@@ -215,7 +259,16 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case enable_id:app->enable_now();return 0;
         case disable_id:app->wanted=false;if(app->session)app->session->disable();return 0;
         case advanced_id:app->settings.advanced=SendMessageW(app->advanced,BM_GETCHECK,0,0)==BST_CHECKED;app->layout();app->settings_changed();return 0;
-        case mode_id:if(HIWORD(wparam)==CBN_SELCHANGE){app->settings.mode=SendMessageW(app->mode,CB_GETCURSEL,0,0)==1?islands::AppearanceMode::islands:islands::AppearanceMode::player_only;app->layout();app->settings_changed();}return 0;
+        case mode_id:if(HIWORD(wparam)==CBN_SELCHANGE){
+            const bool full=SendMessageW(app->mode,CB_GETCURSEL,0,0)==1;
+            app->settings.mode=full?islands::AppearanceMode::islands:islands::AppearanceMode::player_only;
+            if(!full){
+                auto& b=app->settings.behavior;b.profile=islands::personal;
+                if(b.hide!=islands::edge)b.hide=islands::stationary;
+                app->load_options();
+            }
+            app->layout();app->settings_changed();
+        }return 0;
         case compact_id:app->settings.compact_background=SendMessageW(app->compact,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
         case outline_id:app->settings.player_outline=SendMessageW(app->outline,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
         case popup_outline_id:app->settings.popup_outline=SendMessageW(app->popup_outline,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
@@ -244,10 +297,10 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         if(lparam==WM_RBUTTONUP)app->tray_menu();
         if(lparam==NIN_BALLOONUSERCLICK)app->show_updates();
         return 0;
-    case WM_SETTINGCHANGE:app->theme();if(app->session)app->session->send(islands::Command::apply,&app->settings);return 0;
+    case WM_SETTINGCHANGE:app->theme();if(wparam==SPI_SETDESKWALLPAPER){app->wallpaper_rgb=0;app->request_color();}if(!app->applying)SetTimer(window,apply_timer,90,nullptr);return 0;
     case WM_DPICHANGED:{app->dpi=HIWORD(wparam);app->update_fonts();const auto bounds=reinterpret_cast<RECT*>(lparam);SetWindowPos(window,nullptr,bounds->left,bounds->top,bounds->right-bounds->left,bounds->bottom-bounds->top,SWP_NOZORDER|SWP_NOACTIVATE);app->layout(false);return 0;}
     case WM_CLOSE:ShowWindow(window,SW_HIDE);return 0;
-    case WM_DESTROY:if(app->background_brush)DeleteObject(app->background_brush);if(app->card_brush)DeleteObject(app->card_brush);if(app->symbols)DeleteObject(app->symbols);KillTimer(window,apply_timer);app->tray(NIM_DELETE);app->session.reset();if(app->font)DeleteObject(app->font);if(app->title_font)DeleteObject(app->title_font);if(app->icon)DestroyIcon(app->icon);if(app->small_icon)DestroyIcon(app->small_icon);PostQuitMessage(0);return 0;
+    case WM_DESTROY:app->save_pending();app->end_desktop();if(app->background_brush)DeleteObject(app->background_brush);if(app->card_brush)DeleteObject(app->card_brush);if(app->symbols)DeleteObject(app->symbols);KillTimer(window,apply_timer);app->tray(NIM_DELETE);app->session.reset();if(app->font)DeleteObject(app->font);if(app->title_font)DeleteObject(app->title_font);if(app->icon)DestroyIcon(app->icon);if(app->small_icon)DestroyIcon(app->small_icon);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(window,message,wparam,lparam);
 }
@@ -326,8 +379,9 @@ int command_line(const std::wstring& command) {
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     SetCurrentProcessExplicitAppUserModelID(islands::app_id);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES|ICC_STANDARD_CLASSES|ICC_TAB_CLASSES};InitCommonControlsEx(&controls);
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES|ICC_STANDARD_CLASSES|ICC_TAB_CLASSES|ICC_HOTKEY_CLASS};InitCommonControlsEx(&controls);
     int count=0;const auto arguments=CommandLineToArgvW(GetCommandLineW(),&count);const std::wstring argument=count>1?arguments[1]:L"";LocalFree(arguments);
+    if(argument.starts_with(L"--guard="))return islands::EdgeMode::watch(wcstoul(argument.c_str()+8,nullptr,10));
     const bool setup=argument==L"--browsers";
     const bool updated=argument==L"--updated-active" || argument==L"--updated-inactive";
     if(const auto legacy=FindWindowW(L"TaskbarIslands.Settings",nullptr);legacy && (argument.empty() || argument==L"--background" || argument==L"--enable" || setup || updated)){
@@ -344,6 +398,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         }
         if(argument==L"--background")PostMessageW(existing,WM_COMMAND,enable_id,0);else{if(setup)PostMessageW(existing,WM_COMMAND,64,0);ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;
     }
+    struct Apartment {HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);~Apartment(){if(SUCCEEDED(hr))CoUninitialize();}} apartment;
     App app;app.background=argument==L"--background";app.taskbar_created=RegisterWindowMessageW(L"TaskbarCreated");
     if(setup)app.page=4;
     if(updated){app.page=3;app.checked_at=GetTickCount64();}
@@ -367,7 +422,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
                (message.wParam==L'C' && (GetKeyState(VK_CONTROL)&0x8000)))){
                 SendMessageW(message.hwnd,BM_CLICK,0,0);continue;
             }
-            if(id>=60 && id<=64 && (message.wParam==VK_UP || message.wParam==VK_DOWN)){app.page=(id-60+(message.wParam==VK_UP?4:1))%5;app.scroll=0;app.layout(false);SetFocus(app.navigation[app.page]);continue;}
+            if(id>=60 && id<=67 && (message.wParam==VK_UP || message.wParam==VK_DOWN)){app.page=(id-60+(message.wParam==VK_UP?7:1))%8;app.scroll=0;app.layout(false);SetFocus(app.navigation[app.page]);continue;}
             if(message.hwnd==app.body && (message.wParam==VK_PRIOR || message.wParam==VK_NEXT || message.wParam==VK_HOME || message.wParam==VK_END)){app.scroll_page(message.wParam==VK_PRIOR?SB_PAGEUP:message.wParam==VK_NEXT?SB_PAGEDOWN:message.wParam==VK_HOME?SB_TOP:SB_BOTTOM);continue;}
         }
         if(!IsDialogMessageW(window,&message)){TranslateMessage(&message);DispatchMessageW(&message);}

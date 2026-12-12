@@ -9,8 +9,21 @@ inline std::wstring program_path() {
 }
 inline std::wstring config_path() { return (std::filesystem::path(program_path()).parent_path()/L"settings.ini").wstring(); }
 inline int opacity_percent(double value) { return static_cast<int>(std::lround(value*100)); }
-inline Settings load_settings(const std::wstring& path=config_path()) {
+inline Settings load_settings(const std::wstring& path=config_path(),bool theme_only=false) {
     Settings value;
+    for(const auto& f:fields){
+        const auto n=GetPrivateProfileIntW(L"Behavior",f.key,value.behavior.*f.member,path.c_str());
+        value.behavior.*f.member=n;
+    }
+    if(!theme_only){
+        auto read_text=[&](const wchar_t* key,auto& out){GetPrivateProfileStringW(L"Preferences",key,L"",out,ARRAYSIZE(out),path.c_str());};
+        read_text(L"Preferred",value.preferred);read_text(L"PlayerDisplay",value.player_device);read_text(L"Rules",value.rules);
+        for(unsigned i=0;i<ARRAYSIZE(value.displays);++i){
+            const auto key=L"Monitor"+std::to_wstring(i);
+            read_text(key.c_str(),value.displays[i].device);
+            value.displays[i].profile=GetPrivateProfileIntW(L"Preferences",(key+L"Profile").c_str(),0,path.c_str());
+        }
+    }
     const auto read=[&](const wchar_t* key,int fallback){return static_cast<int>(GetPrivateProfileIntW(L"Appearance",key,fallback,path.c_str()));};
     value.radius=read(L"Radius",12);value.inset=read(L"Inset",4);value.opacity=read(L"Opacity",90)/100.;value.animation_ms=read(L"AnimationMs",180);value.advanced=read(L"Advanced",0);
     value.mode=static_cast<AppearanceMode>(read(L"Mode",0));value.compact_background=read(L"CompactBackground",0);
@@ -26,8 +39,22 @@ inline Settings load_settings(const std::wstring& path=config_path()) {
     }
     return normalize(value);
 }
-inline bool save_settings(Settings value,const std::wstring& path=config_path()) {
+inline bool save_settings(Settings value,const std::wstring& path=config_path(),bool theme_only=false) {
     value=normalize(value);bool ok=true;
+    for(const auto& f:fields){
+        const auto m=f.member;
+        if(theme_only && !(m==&Behavior::theme || m==&Behavior::shadow || m==&Behavior::glint || m==&Behavior::tint || m==&Behavior::color || m==&Behavior::spectrum))continue;
+        const auto data=std::to_wstring(value.behavior.*m);
+        ok=WritePrivateProfileStringW(L"Behavior",f.key,data.c_str(),path.c_str()) && ok;
+    }
+    if(!theme_only){
+        auto put=[&](const std::wstring& key,const wchar_t* data){ok=WritePrivateProfileStringW(L"Preferences",key.c_str(),data,path.c_str()) && ok;};
+        put(L"Preferred",value.preferred);put(L"PlayerDisplay",value.player_device);put(L"Rules",value.rules);
+        for(unsigned i=0;i<ARRAYSIZE(value.displays);++i){
+            const auto key=L"Monitor"+std::to_wstring(i);
+            put(key,value.displays[i].device);put(key+L"Profile",std::to_wstring(value.displays[i].profile).c_str());
+        }
+    }
     const auto write=[&](const wchar_t* key,int number){const auto text=std::to_wstring(number);ok=WritePrivateProfileStringW(L"Appearance",key,text.c_str(),path.c_str()) && ok;};
     write(L"Radius",static_cast<int>(value.radius));write(L"Inset",static_cast<int>(value.inset));write(L"Opacity",opacity_percent(value.opacity));write(L"AnimationMs",value.animation_ms);write(L"Advanced",value.advanced);
     write(L"Mode",static_cast<int>(value.mode));write(L"CompactBackground",value.compact_background);

@@ -1,0 +1,132 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <cwctype>
+
+namespace islands {
+using Number = std::uint32_t;
+enum HideMode : Number { stationary, together, separate, edge };
+enum Profile : Number { personal, minimal, work, music, gaming, presentation };
+enum Policy : Number { pinned, automatic, contextual };
+enum Theme : Number { system_theme, glass, frosted, dark_glass, clear_glass, wallpaper, scheduled };
+inline constexpr const wchar_t* profile_names[]{L"Мои настройки", L"Минимализм", L"Работа", L"Музыка", L"Игры", L"Презентация"};
+struct Behavior {
+    Number hide=stationary, player=automatic, apps=automatic, tray=automatic;
+    Number delay=800, reveal=100, duration=220, motion=1;
+    Number length=84, thickness=3, alpha=70, color=0, progress=1;
+    Number theme=system_theme, shadow=0, magnet=0, glint=0, merge=0, intro=0, adapt=0;
+    Number mini=0, announce=0, wheel=0, tint=0, spectrum=0, lyrics=0;
+    Number profile=personal, alerts=0, saver=1, player_key=0, profile_key=0;
+    Number left=0, center=50, right=0;
+    bool operator==(const Behavior&) const = default;
+};
+// One set of limits for the editor, settings files and shared memory.
+struct Field {
+    const wchar_t* key;
+    Number Behavior::*member;
+    Number high, low=0;
+};
+inline constexpr Field fields[]{
+    {L"Hide",&Behavior::hide,edge}, {L"Player",&Behavior::player,2}, {L"Apps",&Behavior::apps,2},
+    {L"Tray",&Behavior::tray,2}, {L"Delay",&Behavior::delay,4000}, {L"Reveal",&Behavior::reveal,600},
+    {L"Duration",&Behavior::duration,600}, {L"Motion",&Behavior::motion,2}, {L"Length",&Behavior::length,200,16},
+    {L"Thickness",&Behavior::thickness,8}, {L"Alpha",&Behavior::alpha,100}, {L"Color",&Behavior::color,4},
+    {L"Progress",&Behavior::progress,1}, {L"Theme",&Behavior::theme,scheduled}, {L"Shadow",&Behavior::shadow,100},
+    {L"Magnet",&Behavior::magnet,1}, {L"Glint",&Behavior::glint,1}, {L"Merge",&Behavior::merge,1},
+    {L"Intro",&Behavior::intro,1}, {L"Adapt",&Behavior::adapt,1}, {L"Mini",&Behavior::mini,1},
+    {L"Announce",&Behavior::announce,1}, {L"Wheel",&Behavior::wheel,1}, {L"Tint",&Behavior::tint,1},
+    {L"Spectrum",&Behavior::spectrum,2}, {L"Lyrics",&Behavior::lyrics,1}, {L"Profile",&Behavior::profile,presentation},
+    {L"Alerts",&Behavior::alerts,1}, {L"Saver",&Behavior::saver,1}, {L"PlayerKey",&Behavior::player_key,65535},
+    {L"ProfileKey",&Behavior::profile_key,65535}, {L"Left",&Behavior::left,100}, {L"Center",&Behavior::center,100},
+    {L"Right",&Behavior::right,100}
+};
+inline void validate(Behavior& b) {
+    for(const auto& f:fields) if(b.*f.member<f.low || b.*f.member>f.high)b.*f.member=Behavior{}.*f.member;
+}
+inline Behavior resolve(Behavior b, bool battery) {
+    validate(b);
+    const bool use_edge=b.hide==edge;
+    switch(b.profile){
+    case minimal: b.hide=together;break;
+    case work: b.hide=separate;b.player=automatic;b.apps=pinned;b.tray=contextual;break;
+    case music: b.hide=separate;b.player=pinned;b.apps=automatic;b.tray=automatic;b.tint=1;b.mini=0;break;
+    case gaming: b.hide=together;b.thickness=0;b.alerts=b.announce=0;break;
+    case presentation: b.announce=b.alerts=b.lyrics=b.tint=b.progress=0;break;
+    default:break;
+    }
+    if(use_edge)b.hide=edge;
+    if(b.profile==gaming || (b.saver && battery))b.shadow=b.magnet=b.glint=b.intro=b.duration=0;
+    return b;
+}
+
+struct Gate {
+    bool visible=true;
+    std::uint64_t changed=0;
+    bool waiting=false;
+    bool update(bool want,bool immediate,std::uint64_t now,const Behavior& b) {
+        if(immediate || visible==want) {waiting=false;visible=want;return visible;}
+        if(!waiting){changed=now;waiting=true;}
+        if(now-changed >= (want?b.reveal:b.delay)){visible=want;waiting=false;}
+        return visible;
+    }
+};
+inline bool wants_open(Number rule, bool hover, bool interaction, bool condition) {
+    return interaction || hover || rule==pinned || (rule==contextual && condition);
+}
+inline Number rule_for(std::wstring_view rules, std::wstring_view exe, Number fallback){
+    if(exe.empty())return fallback;
+    while(!rules.empty()){
+        const auto item=rules.substr(0,rules.find(L';'));
+        const auto eq=item.find(L'=');
+        if(eq==exe.size() && item.size()==eq+2 && item.back()>=L'0' && item.back()<=L'5' &&
+            std::equal(exe.begin(),exe.end(),item.begin(),[](wchar_t a,wchar_t b){return std::towlower(a)==std::towlower(b);}))
+            return static_cast<Number>(item.back()-L'0');
+        if(item.size()==rules.size())break;
+        rules.remove_prefix(item.size()+1);
+    }
+    return fallback;
+}
+struct Line { std::int64_t ms; std::wstring text; };
+inline std::vector<Line> parse_lyrics(std::wstring_view source){
+    std::vector<Line> result;
+    while(!source.empty() && result.size()<4096){
+        auto line=source.substr(0,source.find(L'\n'));
+        source.remove_prefix(std::min(line.size()+1,source.size()));
+        if(!line.empty() && line.back()==L'\r')line.remove_suffix(1);
+        std::vector<Number> stamps;
+        while(line.starts_with(L"[") && stamps.size()<32){
+            auto end=line.find(L']');if(end==line.npos)break;
+            auto stamp=line.substr(1,end-1);line.remove_prefix(end+1);
+            const auto colon=stamp.find(L':');
+            if(colon<1 || colon>3 || stamp.size()<colon+3 || stamp.size()>colon+7)continue;
+            const auto number=[](std::wstring_view digits){
+                int value=0;
+                for(const auto c:digits){
+                    if(c<L'0' || c>L'9')return -1;
+                    value=value*10+static_cast<int>(c-L'0');
+                }
+                return value;
+            };
+            const int minutes=number(stamp.substr(0,colon)),seconds=number(stamp.substr(colon+1,2));
+            if(minutes<0 || seconds<0 || seconds>=60)continue;
+            int ms=0;
+            if(stamp.size()>colon+3){
+                if(stamp[colon+3]!=L'.' && stamp[colon+3]!=L':')continue;
+                const auto fraction=stamp.substr(colon+4);
+                ms=number(fraction);
+                if(ms<0 || fraction.empty())continue;
+                if(fraction.size()==1)ms*=100;
+                if(fraction.size()==2)ms*=10;
+            }
+            stamps.push_back(static_cast<Number>((minutes*60+seconds)*1000+ms));
+        }
+        for(auto ms:stamps)result.push_back({ms,std::wstring(line.substr(0,220))});
+    }
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.ms<b.ms;});
+    return result;
+}
+}

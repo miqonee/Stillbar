@@ -60,7 +60,7 @@ bool is_boolean(const json::JsonObject& value,const wchar_t* name) {return value
 struct Source {
     HWND window=nullptr;media::SystemMediaTransportControls controls{nullptr};
     winrt::event_token button{},seek{};
-    std::wstring artwork;
+    std::wstring artwork,title_key;
     ~Source(){close();}
     void close() noexcept {
         try{if(controls){controls.ButtonPressed(button);controls.PlaybackPositionChangeRequested(seek);controls.IsEnabled(false);controls.DisplayUpdater().ClearAll();controls=nullptr;}}catch(...){}
@@ -99,6 +99,7 @@ struct Source {
         const auto title=value.GetNamedString(L"title"),artist=value.GetNamedString(L"artist"),image=value.GetNamedString(L"artworkData",L"");
         const double position=value.GetNamedNumber(L"position"),duration=value.GetNamedNumber(L"duration");
         if(title.size()>1024 || artist.size()>1024 || image.size()>350000 || !std::isfinite(position) || !std::isfinite(duration) || position<0 || duration<0 || position>86400000 || duration>86400000 || !is_boolean(value,L"playing") || !is_boolean(value,L"seek") || !is_boolean(value,L"previous") || !is_boolean(value,L"next"))throw winrt::hresult_invalid_argument();
+        title_key=std::wstring(title).substr(0,255);
         const bool playing=value.GetNamedBoolean(L"playing");controls.IsPlayEnabled(!playing);controls.IsPauseEnabled(playing);
         controls.IsPreviousEnabled(value.GetNamedBoolean(L"previous"));controls.IsNextEnabled(value.GetNamedBoolean(L"next"));
         media::SystemMediaTransportControlsTimelineProperties timeline;timeline.StartTime(std::chrono::seconds(0));timeline.EndTime(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(duration)));
@@ -142,6 +143,17 @@ LRESULT CALLBACK host_window(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     if(message==WM_NCCREATE){host=static_cast<Host*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(host));}
     if(message==incoming_message){std::unique_ptr<std::string> data(reinterpret_cast<std::string*>(lparam));if(data)host->receive(*data);else DestroyWindow(window);return 0;}
     if(message==stop_message){DestroyWindow(window);return 0;}
+    if(message==WM_COPYDATA && host){
+        const auto* data=reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+        if(!data || data->dwData!=0x53424D31 || !data->lpData || data->cbData<2 || data->cbData>512 || data->cbData%2)return 0;
+        const auto* text=static_cast<const wchar_t*>(data->lpData);
+        const auto length=data->cbData/sizeof(wchar_t)-1;
+        if(text[length] || length==0)return 0;
+        try{for(const auto& [id,source]:host->sources)if(source->title_key==text){
+            command(id,L"focus");return 1;
+        }}catch(...){}
+        return 0;
+    }
     if(message==open_extensions_message){json::JsonObject value;value.SetNamedValue(L"type",json::JsonValue::CreateStringValue(L"open_extensions"));send(value);return 0;}
     if(message==WM_DESTROY){PostQuitMessage(0);return 0;}
     return DefWindowProcW(window,message,wparam,lparam);

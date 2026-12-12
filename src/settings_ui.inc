@@ -2,7 +2,7 @@
     HWND body=nullptr,apps_auto=nullptr,about=nullptr,about_hint=nullptr,folder=nullptr,advanced_hint=nullptr,mode_link=nullptr;
     struct Placement{HWND window;int x,y,width,height;};
     std::vector<Placement> placements;
-    std::array<HWND,5> navigation{};
+    std::array<HWND,8> navigation{};
     HWND browser_label=nullptr,browser_hint=nullptr,browser_connect=nullptr,browser_check=nullptr,browser_disable=nullptr;
     HWND browser_folder=nullptr,browser_steps=nullptr,browser_address=nullptr,browser_intro=nullptr,browser_location=nullptr,browser_note=nullptr;
     HWND settings_location=nullptr,settings_note=nullptr,settings_import=nullptr,copied_field=nullptr;
@@ -49,7 +49,7 @@
         subtitle=control(L"STATIC",L"",SS_LEFT,51,false);status=control(L"STATIC",L"",SS_LEFT,20,false);
         close_hint=control(L"STATIC",L"Изменения сохраняются автоматически",SS_LEFT,41,false);
         enable=control(L"BUTTON",L"Включить",BS_OWNERDRAW|WS_TABSTOP,enable_id,false);disable=control(L"BUTTON",L"Выключить",BS_OWNERDRAW|WS_TABSTOP,disable_id,false);
-        const wchar_t* names[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры"};for(int index=0;index<5;++index)navigation[index]=control(L"BUTTON",names[index],BS_OWNERDRAW|WS_TABSTOP,60+index,false);
+        const wchar_t* names[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры",L"Автоскрытие",L"Эффекты",L"Профили"};for(int index=0;index<8;++index)navigation[index]=control(L"BUTTON",names[index],BS_OWNERDRAW|WS_TABSTOP,60+index,false);
         control(L"BUTTON",L"Завершить работу",BS_OWNERDRAW|WS_TABSTOP,exit_id,false);
         quick_update=control(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,88,false);
         ShowWindow(quick_update,SW_HIDE);
@@ -67,7 +67,7 @@
         slider(10,L"Сила размытия",0,48,settings.popup_blur);slider(11,L"Скругление карточки",0,24,static_cast<int>(settings.popup_radius));slider(12,L"Непрозрачность заливки",0,100,islands::opacity_percent(settings.popup_opacity));
         slider(13,L"Сила размытия островков",0,48,settings.island_blur);slider(14,L"Отступ карточки от панели задач",0,48,static_cast<int>(settings.popup_gap));slider(15,L"Фиксированная ширина блока приложений",200,1200,static_cast<int>(settings.apps_width));
         preview=control(L"BUTTON",L"Показать карточку",BS_OWNERDRAW|WS_TABSTOP,preview_id);popup_outline=control(L"BUTTON",L"Тонкая рамка вокруг карточки",BS_AUTOCHECKBOX|WS_TABSTOP,popup_outline_id);
-        visualizer=control(L"BUTTON",L"Фоновые волны под музыку",BS_AUTOCHECKBOX|WS_TABSTOP,visualizer_id);visualizer_hint=control(L"STATIC",L"Цвет берётся из обложки. Волны усиливаются под звук Windows и не занимают место.",SS_LEFT,56);
+        visualizer=control(L"BUTTON",L"Визуализация звука",BS_AUTOCHECKBOX|WS_TABSTOP,visualizer_id);visualizer_hint=control(L"STATIC",L"Цвет берётся из обложки. Реагирует на громкость Windows.",SS_LEFT,56);
         autostart=control(L"BUTTON",L"Запускать при входе в Windows",BS_AUTOCHECKBOX|WS_TABSTOP,autostart_id);
         const auto version=L"Stillbar "+version_text();about=control(L"STATIC",version.c_str(),SS_LEFT,70);SendMessageW(about,WM_SETFONT,reinterpret_cast<WPARAM>(title_font),TRUE);
         const auto info=environment.describe()+L"\r\nИзменения снимаются при завершении программы.";about_hint=control(L"STATIC",info.c_str(),SS_LEFT,71);folder=control(L"BUTTON",L"Открыть папку программы",BS_OWNERDRAW|WS_TABSTOP,72);
@@ -87,7 +87,9 @@
         update_hint=control(L"STATIC",L"Обновления из GitHub Releases",SS_LEFT,87);
         SendMessageW(compact,BM_SETCHECK,settings.compact_background?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(outline,BM_SETCHECK,settings.player_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(advanced,BM_SETCHECK,settings.advanced?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(apps_auto,BM_SETCHECK,settings.apps_autosize?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(autostart,BM_SETCHECK,islands::autostart_enabled()?BST_CHECKED:BST_UNCHECKED,0);
-        for(auto child=GetWindow(body,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))SetWindowSubclass(child,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
+        create_options();
+        for(auto child=GetWindow(body,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+            if(!islands::window_class_is(child,HOTKEY_CLASSW) && !islands::window_class_is(child,L"EDIT"))SetWindowSubclass(child,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
         for(const auto item:navigation)SetWindowSubclass(item,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
         for(const auto item:{enable,disable,quick_update,GetDlgItem(window,exit_id)})SetWindowSubclass(item,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
         theme();update_values();layout(true);SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);update_status();
@@ -112,11 +114,14 @@
         move(title_label,side+28,20,pane_width-168,38);move(subtitle,side+28,62,pane_width-52,26);move(enable,side+pane_width-124,24,122,34);move(disable,side+pane_width-124,24,122,34);
         move(body,side+12,100,pane_width,body_height);RECT content{};GetClientRect(body,&content);body_width=MulDiv(content.right,96,dpi);
         move(status,side+28,height-65,pane_width-52,40);move(close_hint,side+28,height-25,pane_width-52,20);
-        for(int index=0;index<5;++index)move(navigation[index],12,106+index*48,side-24,42);move(GetDlgItem(window,exit_id),16,height-54,side-32,34);
+        const bool show_update=available && page!=3 && height>=500;
+        const int gap=std::clamp((height-(show_update?212:164))/8,35,48);
+        for(int index=0;index<8;++index)move(navigation[index],12,100+index*gap,side-24,gap-5);
+        move(GetDlgItem(window,exit_id),16,height-54,side-32,34);
         move(quick_update,12,height-104,side-24,38);
-        ShowWindow(quick_update,available && page!=3 && height>=452?SW_SHOWNA:SW_HIDE);
+        ShowWindow(quick_update,show_update?SW_SHOWNA:SW_HIDE);
         placements.clear();cards.clear();
-        const wchar_t* titles[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры"};const wchar_t* descriptions[]{L"Режим, размеры и движение панели",L"Общее или отдельное оформление островков",L"Внешний вид и живой предпросмотр",L"Запуск, версия и расположение программы",L"Дополнительная интеграция медиа"};SetWindowTextW(title_label,titles[page]);SetWindowTextW(subtitle,descriptions[page]);
+        const wchar_t* titles[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры",L"Автоскрытие",L"Эффекты",L"Профили"};const wchar_t* descriptions[]{L"Режим, размеры и движение панели",L"Общее или отдельное оформление островков",L"Внешний вид и живой предпросмотр",L"Запуск, версия и расположение программы",L"Дополнительная интеграция медиа",L"Показ островков и индикаторы у края экрана",L"Темы, движение и положение островков",L"Сценарии, сочетания клавиш и экраны"};SetWindowTextW(title_label,titles[page]);SetWindowTextW(subtitle,descriptions[page]);
         const bool islands=settings.mode==islands::AppearanceMode::islands;
         if(page==0){
             card(0,110);show(mode_label,24,16,260,22);show(mode,24,46,body_width-62,170);show(page_hint,24,80,body_width-62,22);SetWindowTextW(page_hint,islands?L"Плеер, приложения и трей размещаются отдельно.":L"Материал штатной панели остаётся под управлением Windows.");
@@ -156,7 +161,7 @@
             show(release_notes,260,163,178,36);
             card(230,188);show(autostart,24,246,w,28);show(settings_note,24,285,w,24);
             show(settings_location,24,313,w,38);show(folder,24,365,238,36);show(settings_import,274,365,164,36);extent=434;
-        }else{
+        }else if(page==4){
             const int w=body_width-60;
             card(0,148);show(browser_label,24,16,w,25);show(browser_hint,24,47,w,46);
             show(browser_connect,24,96,260,36);show(browser_check,296,96,142,36);
@@ -165,12 +170,13 @@
             card(392,124);show(browser_note,24,408,w,46);show(browser_folder,24,464,166,36);
             show(browser_disable,202,464,152,36);extent=532;
         }
+        layout_options();
         if(page==4 && IsWindowVisible(window))SetTimer(window,browser_timer,2000,nullptr);else KillTimer(window,browser_timer);if(page==4)browser_status();
         if(page==0)SetWindowTextW(mode_label,L"Режим панели");
         scroll=std::clamp(scroll,0,std::max(0,extent-body_height));
         SCROLLINFO info{sizeof(info),SIF_RANGE|SIF_PAGE|SIF_POS,0,extent-1,static_cast<UINT>(body_height),scroll,0};SetScrollInfo(body,SB_VERT,&info,TRUE);
         GetClientRect(body,&content);if(MulDiv(content.right,96,dpi)!=body_width){arranging=false;layout(false);return;}
-        std::array<bool,512> visible{};for(const auto& item:placements){const int id=GetDlgCtrlID(item.window);if(id>=0 && id<static_cast<int>(visible.size()))visible[id]=true;}
+        std::array<bool,1024> visible{};for(const auto& item:placements){const int id=GetDlgCtrlID(item.window);if(id>=0 && id<static_cast<int>(visible.size()))visible[id]=true;}
         for(auto child=GetWindow(body,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT)){const int id=GetDlgCtrlID(child);if(id<0 || id>=static_cast<int>(visible.size()) || !visible[id])ShowWindow(child,SW_HIDE);}
         place_content(true);InvalidateRect(window,nullptr,FALSE);for(const auto item:navigation)InvalidateRect(item,nullptr,FALSE);arranging=false;
     }
@@ -226,7 +232,7 @@
             }else if(session && FAILED(session->stop())){
                 result->message=L"Не удалось освободить панель задач. Закройте Stillbar и повторите попытку.";
             }else{
-                session.reset();wanted=false;
+                session.reset();wanted=false;restore_edge();
                 if(islands::updates::launch(*result->available,result->installer,directory,resume)){
                     DestroyWindow(window);return;
                 }
@@ -368,8 +374,8 @@
     }
     bool appearance_pending=false,size_pending=false;
     bool flush_settings(){
-        if(!appearance_pending && !size_pending)return true;
-        if(appearance_pending)appearance_pending=!islands::save_settings(settings);
+        if(!dirty && !appearance_pending && !size_pending)return true;
+        save_pending();
         if(size_pending)save_window_size();
         update_status();
         return !appearance_pending && !size_pending;

@@ -1,0 +1,208 @@
+    using Option=islands::Number islands::Behavior::*;
+    struct SettingRow {
+        int section;
+        HWND label,editor;
+        std::wstring title;
+        Option field;
+        enum Kind { choice,flag,range,action,shortcut,input } kind;
+    };
+    std::vector<SettingRow> rows;
+    HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr;
+    std::array<HWND,8> monitor_controls{};
+    std::vector<std::wstring> monitors;
+    bool loading_options=false,edge_ok=false;
+    int drag_index=-1;
+    static constexpr int demo_id=490;
+    static constexpr int rule_id=491,screen_id=492,display_first=500;
+    enum Action { import_theme=510,export_theme,pin_source,forget_source,sleep_action,lyrics_folder,reset_positions=517 };
+
+    static void option_item(HWND box,const wchar_t* label){
+        SendMessageW(box,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+    }
+    void add_row(int section,const wchar_t* title,Option field,SettingRow::Kind kind,
+                 std::initializer_list<const wchar_t*> choices={},int id=0){
+        const int pos=static_cast<int>(rows.size());
+        if(!id)id=600+pos;
+        HWND editor=nullptr,label=nullptr;
+        if(kind==SettingRow::flag || kind==SettingRow::action)
+            editor=control(L"BUTTON",title,(kind==SettingRow::flag?BS_AUTOCHECKBOX:BS_OWNERDRAW)|WS_TABSTOP,id);
+        else{
+            label=control(L"STATIC",title,SS_LEFT,750+pos);
+            switch(kind){
+            case SettingRow::choice:
+                editor=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,id);
+                for(auto item:choices)option_item(editor,item);break;
+            case SettingRow::range:
+                editor=control(TRACKBAR_CLASSW,L"",TBS_HORZ|TBS_NOTICKS|WS_TABSTOP,id);
+                for(const auto& item:islands::fields)if(item.member==field){
+                    SendMessageW(editor,TBM_SETRANGE,TRUE,MAKELPARAM(item.low,item.high));
+                }
+                break;
+            case SettingRow::shortcut:
+                editor=control(HOTKEY_CLASSW,L"",WS_BORDER|WS_TABSTOP,id);
+                SendMessageW(editor,HKM_SETRULES,HKCOMB_NONE|HKCOMB_S,MAKELPARAM(HOTKEYF_CONTROL|HOTKEYF_ALT,0));break;
+            case SettingRow::input:
+                editor=control(L"EDIT",L"",WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER,id);
+                SendMessageW(editor,EM_SETLIMITTEXT,511,0);break;
+            default:break;
+            }
+        }
+        rows.push_back({section,label,editor,title,field,kind});
+    }
+    void create_options(){
+        using B=islands::Behavior;using R=SettingRow;
+        demo=control(L"BUTTON",L"Предпросмотр панели. Перетаскивайте островки мышью.",BS_OWNERDRAW|WS_TABSTOP,demo_id);
+        SetWindowSubclass(demo,preview_proc,2,reinterpret_cast<DWORD_PTR>(this));
+        add_row(5,L"Автоскрытие",&B::hide,R::choice,{L"Выключено",L"Вместе · одна полоска",L"По отдельности",L"Окна до края · все экраны"});
+        add_row(5,L"Плеер",&B::player,R::choice,{L"Всегда виден",L"Автоскрытие",L"Виден во время воспроизведения"});
+        add_row(5,L"Приложения",&B::apps,R::choice,{L"Всегда видны",L"Автоскрытие",L"Скрывать при развёрнутом окне"});
+        add_row(5,L"Системный трей",&B::tray,R::choice,{L"Всегда виден",L"Автоскрытие",L"Оставить часы"});
+        add_row(5,L"Движение",&B::motion,R::choice,{L"Опускание",L"Сжатие",L"Растворение"});
+        add_row(5,L"Задержка скрытия",&B::delay,R::range);add_row(5,L"Задержка показа",&B::reveal,R::range);
+        add_row(5,L"Длительность движения",&B::duration,R::range);
+        add_row(5,L"Ширина полоски",&B::length,R::range);add_row(5,L"Высота полоски · 0 скрывает индикатор",&B::thickness,R::range);
+        add_row(5,L"Непрозрачность",&B::alpha,R::range);
+        add_row(5,L"Цвет полоски",&B::color,R::choice,{L"В тон панели",L"Белый",L"Графит",L"Голубой",L"Сиреневый"});
+        add_row(5,L"Прогресс трека на полоске",&B::progress,R::flag);
+        add_row(6,L"Тема островков и карточки",&B::theme,R::choice,{L"Настраиваемая",L"Glass · стекло",L"Frosted · матовое стекло",L"Dark · тёмная",L"Clear · прозрачная",L"Цвет обоев",L"По времени · светлая с 7 до 19"});
+        add_row(6,L"Глубина тени",&B::shadow,R::range);
+        add_row(6,L"Увеличивать значок под курсором",&B::magnet,R::flag);
+        add_row(6,L"Световой блик у курсора",&B::glint,R::flag);
+        add_row(6,L"Объединять соседние островки при тесном расположении",&B::merge,R::flag);
+        add_row(6,L"Поочерёдное появление при запуске",&B::intro,R::flag);
+        add_row(6,L"Плотный фон поверх развёрнутых окон",&B::adapt,R::flag);
+        add_row(6,L"Сбросить расположение островков",nullptr,R::action,{},reset_positions);
+        add_row(6,L"Импортировать оформление",nullptr,R::action,{},import_theme);
+        add_row(6,L"Экспортировать оформление",nullptr,R::action,{},export_theme);
+        add_row(2,L"Мини-плеер с кольцом прогресса",&B::mini,R::flag);
+        add_row(2,L"Раскрывать плеер при смене трека",&B::announce,R::flag);
+        add_row(2,L"Системная громкость колёсиком над плеером",&B::wheel,R::flag);
+        add_row(2,L"Окрашивать плеер в цвет обложки",&B::tint,R::flag);
+        add_row(2,L"Стиль визуализации",&B::spectrum,R::choice,{L"Волны",L"Столбики",L"Точки"});
+        add_row(2,L"Синхронный текст из локальных файлов LRC",&B::lyrics,R::flag);
+        add_row(2,L"Открыть папку текстов · Исполнитель - Название.lrc",nullptr,R::action,{},lyrics_folder);
+        add_row(2,L"Запомнить активное приложение",nullptr,R::action,{},pin_source);preference=rows.back().editor;
+        add_row(2,L"Сбросить приоритет источника",nullptr,R::action,{},forget_source);
+        add_row(2,L"Таймер сна · до закрытия Stillbar",nullptr,R::choice,{L"Выключен",L"В конце трека",L"Через 15 минут",L"Через 30 минут",L"Через 60 минут"},sleep_action);
+        add_row(7,L"Профиль по умолчанию",&B::profile,R::choice);
+        for(const auto profile:islands::profile_names)option_item(rows.back().editor,profile);
+        add_row(7,L"Уведомления об устройствах, звуке, питании и раскладке",&B::alerts,R::flag);
+        add_row(7,L"Сокращать эффекты при работе от батареи",&B::saver,R::flag);
+        add_row(7,L"Открыть плеер",&B::player_key,R::shortcut);
+        add_row(7,L"Следующий профиль",&B::profile_key,R::shortcut);
+        add_row(7,L"Правила приложений · code.exe=2;game.exe=4",nullptr,R::input,{},rule_id);rule_edit=rows.back().editor;
+        add_row(7,L"Экран для плеера",nullptr,R::choice,{L"Основной"},screen_id);screen_picker=rows.back().editor;
+        for(unsigned i=0;i<monitor_controls.size();++i){
+            add_row(7,L"Экран",nullptr,R::choice,{L"Общий профиль"},display_first+i);monitor_controls[i]=rows.back().editor;
+            for(auto profile:islands::profile_names)option_item(monitor_controls[i],profile);
+        }
+        refresh_monitors();load_options();
+    }
+    void refresh_monitors(){
+        monitors.clear();SendMessageW(screen_picker,CB_RESETCONTENT,0,0);option_item(screen_picker,L"Основной");
+        for(const auto w:islands::taskbars()){
+            const auto mi=islands::monitor_info(w);if(monitors.size()==monitor_controls.size())break;
+            const auto title=L"Экран "+std::to_wstring(monitors.size()+1)+L" · "+mi.szDevice;
+            option_item(screen_picker,title.c_str());
+            for(auto& row:rows)if(row.editor==monitor_controls[monitors.size()])SetWindowTextW(row.label,title.c_str());
+            monitors.emplace_back(mi.szDevice);
+        }
+    }
+    void row_value(const SettingRow& row){
+        using B=islands::Behavior;const auto field=row.field;const auto n=settings.behavior.*field;
+        const auto unit=field==&B::delay || field==&B::duration || field==&B::reveal?L" мс":
+                        field==&B::length || field==&B::thickness?L" DIP":L"%";
+        SetWindowTextW(row.label,(row.title+L"   "+std::to_wstring(n)+unit).c_str());
+    }
+    void load_options(){
+        loading_options=true;
+        for(const auto& row:rows)if(row.field){
+            const auto value=settings.behavior.*row.field;
+            switch(row.kind){
+            case SettingRow::choice:SendMessageW(row.editor,CB_SETCURSEL,value,0);break;
+            case SettingRow::range:SendMessageW(row.editor,TBM_SETPOS,TRUE,value);row_value(row);break;
+            case SettingRow::flag:SendMessageW(row.editor,BM_SETCHECK,value?BST_CHECKED:BST_UNCHECKED,0);break;
+            case SettingRow::shortcut:SendMessageW(row.editor,HKM_SETHOTKEY,value,0);break;
+            default:break;
+            }
+        }
+        SetWindowTextW(rule_edit,settings.rules);
+        SetWindowTextW(preference,settings.preferred[0]?(L"Заменить приоритет · "+std::wstring(settings.preferred)).c_str():L"Запомнить активное приложение");
+        SendMessageW(screen_picker,CB_SETCURSEL,0,0);
+        for(std::size_t i=0;i<monitors.size();++i){
+            if(monitors[i]==settings.player_device)SendMessageW(screen_picker,CB_SETCURSEL,i+1,0);
+            unsigned selected=0;for(const auto& d:settings.displays)if(monitors[i]==d.device)selected=d.profile;
+            SendMessageW(monitor_controls[i],CB_SETCURSEL,selected,0);
+        }
+        SendMessageW(GetDlgItem(body,sleep_action),CB_SETCURSEL,sleep_index,0);
+        loading_options=false;InvalidateRect(demo,nullptr,FALSE);
+    }
+    void layout_options(){
+        if(page==5 || page==6 || page==7){
+            card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
+            SetWindowTextW(page_hint,page==5?L"Нажмите на макет для показа анимации. В режиме «Окна до края» панелью управляет Windows.":
+                page==6?L"Перетаскивайте островки на макете. На панели интервалы ограничены свободным местом.":
+                L"0 — свой, 1 — минимум, 2 — работа, 3 — музыка, 4 — игры, 5 — презентация. Профиль экрана важнее правила.");
+            extent=142;
+        }
+        for(const auto& row:rows)if(row.section==page){
+            const int id=GetDlgCtrlID(row.editor);
+            if(id>=display_first && id<display_first+8 && static_cast<std::size_t>(id-display_first)>=monitors.size())continue;
+            if((row.field==&islands::Behavior::apps || row.field==&islands::Behavior::player || row.field==&islands::Behavior::tray) && settings.behavior.hide!=islands::separate)continue;
+            if(page==5 && settings.behavior.hide==islands::edge && (row.kind==SettingRow::range || row.field==&islands::Behavior::motion) &&
+                row.field!=&islands::Behavior::length && row.field!=&islands::Behavior::alpha && row.field!=&islands::Behavior::thickness)continue;
+            const int height=row.label?82:54;card(extent,height);
+            if(row.label)show(row.label,24,extent+10,body_width-62,22);
+            show(row.editor,24,extent+(row.label?36:11),body_width-62,row.kind==SettingRow::choice?220:32);
+            extent+=height+10;
+        }
+    }
+    bool options_scroll(HWND sender){
+        for(const auto& row:rows)if(row.editor==sender && row.kind==SettingRow::range){
+            settings.behavior.*row.field=static_cast<unsigned>(SendMessageW(sender,TBM_GETPOS,0,0));row_value(row);return true;
+        }
+        return false;
+    }
+    bool options_command(int id,int event){
+        if(loading_options)return false;
+        if(id==rule_id && event==EN_CHANGE){GetWindowTextW(rule_edit,settings.rules,ARRAYSIZE(settings.rules));return true;}
+        if(id==screen_id && event==CBN_SELCHANGE){
+            const auto index=SendMessageW(screen_picker,CB_GETCURSEL,0,0);
+            wcsncpy_s(settings.player_device,index>0?monitors[index-1].c_str():L"",_TRUNCATE);return true;
+        }
+        if(id>=display_first && id<display_first+static_cast<int>(monitors.size()) && event==CBN_SELCHANGE){
+            const auto i=id-display_first;auto selected=&settings.displays[i];
+            for(auto& item:settings.displays)if(!item.device[0]){selected=&item;break;}
+            for(auto& item:settings.displays)if(monitors[i]==item.device)selected=&item;
+            const auto choice=SendMessageW(monitor_controls[i],CB_GETCURSEL,0,0);
+            selected->profile=static_cast<unsigned>(choice);wcsncpy_s(selected->device,choice?monitors[i].c_str():L"",_TRUNCATE);return true;
+        }
+        if(id>=import_theme && id<=reset_positions){
+            if(id==sleep_action?event==CBN_SELCHANGE:event==BN_CLICKED)option_action(id);
+            return false;
+        }
+        if(id<600 || id>=600+static_cast<int>(rows.size()))return false;
+        const auto& row=rows[id-600];if(!row.field)return false;
+        auto& value=settings.behavior.*row.field;
+        if(row.kind==SettingRow::choice && event==CBN_SELCHANGE){
+            const auto n=static_cast<unsigned>(SendMessageW(row.editor,CB_GETCURSEL,0,0));
+            if(row.field==&islands::Behavior::hide && n==islands::edge && !confirm_edge()){
+                SendMessageW(row.editor,CB_SETCURSEL,value,0);return false;
+            }
+            value=n;
+            if(row.field==&islands::Behavior::hide){
+                settings.behavior.profile=islands::personal;
+                if(n==islands::together || n==islands::separate){
+                    settings.mode=islands::AppearanceMode::islands;SendMessageW(mode,CB_SETCURSEL,1,0);
+                }
+                load_options();layout();
+            }
+        }else if(row.kind==SettingRow::flag && event==BN_CLICKED)value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
+        else if(row.kind==SettingRow::shortcut && event==EN_CHANGE){
+            value=static_cast<unsigned>(SendMessageW(row.editor,HKM_GETHOTKEY,0,0));apply_shortcuts();
+        }else return false;
+        if((page==6 || row.field==&islands::Behavior::alerts) && value && settings.mode!=islands::AppearanceMode::islands){
+            settings.mode=islands::AppearanceMode::islands;SendMessageW(mode,CB_SETCURSEL,1,0);
+        }
+        return true;
+    }

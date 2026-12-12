@@ -2,6 +2,14 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.0
+
+В разделе **Автоскрытие** можно сворачивать все островки в одну полоску или выбирать для плеера, приложений и трея отдельные правила. Визуальное скрытие сохраняет рабочую область. Режим **Окна до края** после подтверждения включает системное автоскрытие на всех мониторах. При отключении режима или выходе Stillbar восстанавливает прежнюю настройку Windows.
+
+Для примера выберите **По отдельности**, закрепите приложения и оставьте плеер видимым во время воспроизведения. Нажмите на макет, чтобы увидеть анимацию. Расположение островков можно менять перетаскиванием.
+
+[Руководство по автоскрытию, профилям, эффектам и плееру](README.ru.md)
+
 ## Установка
 
 1. В [GitHub Releases](https://github.com/miqonee/Stillbar/releases) откройте последний стабильный выпуск и скачайте **Stillbar-Setup.exe**. Если запущена старая версия, нажмите в ней **Завершить работу**.
@@ -56,7 +64,7 @@ Stillbar 0.7.2 и новее проверяет стабильные выпус�
 
 ## Build and test
 
-Use Windows 11 x64, PowerShell 7, Visual Studio 2022 C++ Build Tools, Windows SDK 26100 and NSIS 3.10. Place NSIS on PATH, install it in its default folder, or pass `-MakeNSIS` to the package script.
+Use Windows 11 x64, PowerShell 7, Visual Studio 2022 C++ Build Tools, Windows SDK 26100, Node.js 22 and NSIS 3.10. Place NSIS on PATH, install it in its default folder, or pass `-MakeNSIS` to the package script.
 
 ```powershell
 ./build.ps1
@@ -70,11 +78,11 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.7.3 run
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.0 run
 
 ```powershell
-git tag v0.7.4
-git push origin v0.7.4
+git tag v0.8.1
+git push origin v0.8.1
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.

@@ -63,6 +63,7 @@ public:
         envelope_=std::max(level,envelope_*.82f);
         std::move(values_.begin()+1,values_.end(),values_.begin());values_.back()=envelope_;return values_;
     }
+    const auto& values()const{return values_;}
     void reset(){values_.fill(0);envelope_=0;}
 };
 }
