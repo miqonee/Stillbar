@@ -41,6 +41,10 @@ New-Item -ItemType Directory -Path $tests | Out-Null
 Push-Location $tests
 try {
     $flags=@('/nologo','/std:c++20','/EHsc','/W4','/WX','/MT','/utf-8','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00',"/I$PSScriptRoot\src")
+    & cl.exe @flags "$PSScriptRoot\tests\settings.cpp" /Fe:settings-test.exe /link advapi32.lib
+    if($LASTEXITCODE){throw 'Settings test compilation failed'}
+    & .\settings-test.exe $tests
+    if($LASTEXITCODE){throw 'Settings test failed'}
     & cl.exe @flags "$PSScriptRoot\tests\updates.cpp" /Fo:updater-tests.obj /c
     if($LASTEXITCODE -ne 0){throw 'Failed to build updater tests'}
     & cl.exe @flags "$PSScriptRoot\src\updates.cpp" updater-tests.obj /Fe:updates-test.exe /link windowsapp.lib winhttp.lib bcrypt.lib version.lib

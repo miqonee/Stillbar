@@ -5,5 +5,10 @@ body{font:14px system-ui;margin:16px;width:320px;color:#202124;background:#fafaf
 </style>
 <h1>Stillbar Media</h1><p id="connection">Проверка связи…</p><p id="sources"></p>
 <button id="refresh">Проверить связь</button><br><button id="reload-tab">Обновить эту вкладку</button><br><button id="open-extensions">Открыть страницу расширений</button>
+<div id="manual" hidden>
+  <p>Нажмите на адрес и вставьте его в адресную строку Яндекса.</p>
+  <button id="copy-address" title="Скопировать адрес">browser://extensions</button>
+  <div id="copied" role="status"></div>
+</div>
 <p><small>Связь со Stillbar устанавливается автоматически. Проверка показывает состояние связи и обложки.</small></p>
 <script src="popup.js"></script></html>

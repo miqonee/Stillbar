@@ -8,6 +8,8 @@
 #include "modern_ui.hpp"
 #include "browser_integration.hpp"
 #include "updates.hpp"
+#include "settings_files.hpp"
+#include <commdlg.h>
 #include <vector>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -23,6 +25,7 @@ constexpr UINT apply_timer=1;
 constexpr UINT browser_timer=2;
 constexpr UINT update_timer=3;
 constexpr UINT release_timer=4;
+constexpr UINT copy_timer=5;
 constexpr UINT release_interval_ms=60*60*1000;
 constexpr UINT reload_message=WM_APP+33;
 constexpr UINT show_message=WM_APP+34;
@@ -74,6 +77,7 @@ struct App {
         const auto detail=environment.describe()+L" | "+(FAILED(local_error)?local_detail:session?session->detail():std::wstring(label));
         const auto report=detail+L" | "+islands::error_code(error);
         if(report!=last_report){last_report=report;islands::save_compatibility_report(std::filesystem::path(islands::program_path()).parent_path(),detail,error);}
+        if(appearance_pending || size_pending)text=L"Настройки не сохранены. Проверьте доступ к папке Stillbar.";
         SetWindowTextW(status,text.c_str());
         const bool starting=phase==islands::Phase::waiting || phase==islands::Phase::attached || phase==islands::Phase::probing;
         EnableWindow(enable,!starting && phase!=islands::Phase::active);EnableWindow(disable,!starting && session && phase==islands::Phase::active);
@@ -96,11 +100,11 @@ struct App {
         for(int index=0;index<3;++index){settings.radii[index]=static_cast<double>(SendMessageW(sliders[4+index].track,TBM_GETPOS,0,0));settings.opacities[index]=static_cast<double>(SendMessageW(sliders[7+index].track,TBM_GETPOS,0,0))/100.;}
         settings.island_blur=static_cast<std::uint32_t>(SendMessageW(sliders[13].track,TBM_GETPOS,0,0));settings.popup_gap=static_cast<double>(SendMessageW(sliders[14].track,TBM_GETPOS,0,0));settings.apps_width=static_cast<double>(SendMessageW(sliders[15].track,TBM_GETPOS,0,0));
         settings=islands::normalize(settings);update_values();
-        if(!islands::save_settings(settings))local_error=HRESULT_FROM_WIN32(GetLastError());
+        appearance_pending=!islands::save_settings(settings);
         SetTimer(window,apply_timer,60,nullptr);
     }
     void reload_settings(){
-        settings=islands::load_settings();const int values[]{static_cast<int>(settings.radius),static_cast<int>(settings.inset),static_cast<int>(std::lround(settings.opacity*100)),static_cast<int>(settings.animation_ms),static_cast<int>(settings.radii[0]),static_cast<int>(settings.radii[1]),static_cast<int>(settings.radii[2]),static_cast<int>(std::lround(settings.opacities[0]*100)),static_cast<int>(std::lround(settings.opacities[1]*100)),static_cast<int>(std::lround(settings.opacities[2]*100)),static_cast<int>(settings.popup_blur),static_cast<int>(settings.popup_radius),static_cast<int>(std::lround(settings.popup_opacity*100)),static_cast<int>(settings.island_blur),static_cast<int>(settings.popup_gap),static_cast<int>(settings.apps_width)};
+        settings=islands::load_settings();const int values[]{static_cast<int>(settings.radius),static_cast<int>(settings.inset),islands::opacity_percent(settings.opacity),static_cast<int>(settings.animation_ms),static_cast<int>(settings.radii[0]),static_cast<int>(settings.radii[1]),static_cast<int>(settings.radii[2]),islands::opacity_percent(settings.opacities[0]),islands::opacity_percent(settings.opacities[1]),islands::opacity_percent(settings.opacities[2]),static_cast<int>(settings.popup_blur),static_cast<int>(settings.popup_radius),islands::opacity_percent(settings.popup_opacity),static_cast<int>(settings.island_blur),static_cast<int>(settings.popup_gap),static_cast<int>(settings.apps_width)};
         for(int index=0;index<16;++index)SendMessageW(sliders[index].track,TBM_SETPOS,TRUE,values[index]);
         SendMessageW(mode,CB_SETCURSEL,settings.mode==islands::AppearanceMode::islands?1:0,0);SendMessageW(compact,BM_SETCHECK,settings.compact_background?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(outline,BM_SETCHECK,settings.player_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(advanced,BM_SETCHECK,settings.advanced?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);
@@ -181,7 +185,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLORLISTBOX:{const auto dc=reinterpret_cast<HDC>(wparam);const auto item=reinterpret_cast<HWND>(lparam);const bool content=GetParent(item)==app->body || message==WM_CTLCOLORLISTBOX;SetBkMode(dc,TRANSPARENT);SetBkColor(dc,content?app->palette.card:app->palette.background);SetTextColor(dc,!IsWindowEnabled(item) || item==app->subtitle || item==app->close_hint || item==app->visualizer_hint || item==app->popup_hint || item==app->page_hint?app->palette.muted:app->palette.text);return reinterpret_cast<LRESULT>(content?app->card_brush:app->background_brush);}
     case WM_PAINT:app->paint(window,false);return 0;
     case WM_ERASEBKGND:return 1;
-    case WM_EXITSIZEMOVE:app->save_window_size();return 0;
+    case WM_EXITSIZEMOVE:app->save_window_size();app->update_status();return 0;
     case WM_GETMINMAXINFO:{const auto limits=reinterpret_cast<MINMAXINFO*>(lparam);RECT minimum{0,0,app->px(720),app->px(520)};AdjustWindowRectExForDpi(&minimum,WS_OVERLAPPEDWINDOW,FALSE,0,app->dpi);limits->ptMinTrackSize={minimum.right-minimum.left,minimum.bottom-minimum.top};return 0;}
     case WM_SIZE:if(app->body && wparam!=SIZE_MINIMIZED)app->layout(false);return 0;
     case WM_SHOWWINDOW:
@@ -199,6 +203,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         else if(wparam==browser_timer)app->browser_status();
         else if(wparam==update_timer)app->finish_update();
         else if(wparam==release_timer)app->check_for_updates();
+        else if(wparam==copy_timer)app->clear_copy_feedback();
         return 0;
     case WM_COMMAND:
         if(LOWORD(wparam)>=60 && LOWORD(wparam)<=64){
@@ -220,7 +225,10 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case 72:{const auto folder=std::filesystem::path(islands::program_path()).parent_path().wstring();ShellExecuteW(window,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);return 0;}
         case 75:app->prepare_browser();return 0;
         case 76:app->browser_error.clear();app->browser_status();return 0;
-        case 80:app->prepare_browser_developer();return 0;
+        case islands::modern::address_copy_id:app->copy_path(app->browser_address);return 0;
+        case islands::modern::extension_copy_id:app->copy_path(app->browser_location);return 0;
+        case islands::modern::settings_copy_id:app->copy_path(app->settings_location);return 0;
+        case 92:app->import_settings();return 0;
         case 81:app->show_browser_folder();return 0;
         case 85:if(app->available)app->install_update();else app->check_for_updates();return 0;
         case 88:app->install_update();return 0;
@@ -355,6 +363,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         else if(message.message==WM_KEYDOWN)SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_CLEAR,UISF_HIDEFOCUS),0);
         if(message.message==WM_KEYDOWN){
             const int id=GetDlgCtrlID(message.hwnd);
+            if(islands::modern::copy_field(id) && (message.wParam==VK_RETURN ||
+               (message.wParam==L'C' && (GetKeyState(VK_CONTROL)&0x8000)))){
+                SendMessageW(message.hwnd,BM_CLICK,0,0);continue;
+            }
             if(id>=60 && id<=64 && (message.wParam==VK_UP || message.wParam==VK_DOWN)){app.page=(id-60+(message.wParam==VK_UP?4:1))%5;app.scroll=0;app.layout(false);SetFocus(app.navigation[app.page]);continue;}
             if(message.hwnd==app.body && (message.wParam==VK_PRIOR || message.wParam==VK_NEXT || message.wParam==VK_HOME || message.wParam==VK_END)){app.scroll_page(message.wParam==VK_PRIOR?SB_PAGEUP:message.wParam==VK_NEXT?SB_PAGEDOWN:message.wParam==VK_HOME?SB_TOP:SB_BOTTOM);continue;}
         }

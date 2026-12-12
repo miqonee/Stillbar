@@ -13,7 +13,23 @@ document.getElementById('refresh').addEventListener('click', refresh);
 document.getElementById('reload-tab').addEventListener('click', () => chrome.tabs.reload());
 document.getElementById('reload-extension')?.addEventListener('click', () => chrome.runtime.reload());
 document.getElementById('open-extensions').addEventListener('click', async () => {
-  const result = await chrome.runtime.sendMessage({type: 'open_extensions'});
-  if (!result?.opened) document.getElementById('connection').textContent = 'Откройте browser://extensions вручную через адресную строку';
+  const result = await chrome.runtime.sendMessage({type: 'open_extensions'}).catch(() => null);
+  document.getElementById('manual').hidden = Boolean(result?.opened);
+  document.getElementById('copied').textContent = '';
+});
+document.getElementById('copy-address').addEventListener('click', async event => {
+  const field = event.currentTarget;
+  const feedback = document.getElementById('copied');
+  try {
+    await navigator.clipboard.writeText(field.textContent);
+    feedback.textContent = 'Адрес скопирован. Нажмите Ctrl+L, Ctrl+V и Enter.';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    feedback.textContent = 'Адрес выделен. Нажмите Ctrl+C, чтобы скопировать.';
+  }
 });
 refresh();

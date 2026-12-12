@@ -12,6 +12,7 @@ $testDir=(Resolve-Path -LiteralPath $testDir).Path
 $install=Join-Path $testDir 'Stillbar тест'
 $exe=Join-Path $install 'Stillbar.exe'
 $ini=Join-Path $install 'settings.ini'
+$backup=Join-Path $install 'settings.before-update.ini'
 $custom=Join-Path $install 'keep-me.txt'
 $uninstaller=Join-Path $install 'Uninstall.exe'
 $uninstallKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillbar'
@@ -34,9 +35,11 @@ function Assert-StillbarFiles {
         if((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw "Payload mismatch in $target"}
     }
     if((Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or !(Test-Path -LiteralPath $custom)){throw 'Unexpected settings change'}
+    if((Get-FileHash -LiteralPath $backup).Hash -ne $iniHash){throw 'Incorrect pre-update backup'}
 }
 New-Item -ItemType Directory -Path $install | Out-Null
-[IO.File]::WriteAllText($ini,"[Appearance]"+[Environment]::NewLine+"Radius=19")
+[IO.File]::WriteAllLines($ini,@('[Appearance]','Radius=19','Opacity=29','Opacity0=57','Opacity1=58','PopupOpacity=58',
+    'AppsAutoSize=0','AppsWidth=672','[Window]','Width=832','Height=681','[Future]','PreserveMe=42'))
 [IO.File]::WriteAllText($custom,'keep')
 $iniHash=(Get-FileHash -LiteralPath $ini).Hash
 if($CleanRunner){
@@ -56,6 +59,11 @@ if($CleanRunner){
 Invoke-StillbarSetup '/UPDATE=inactive'
 Assert-StillbarFiles
 if(!$CleanRunner -and (Test-Path -LiteralPath $uninstaller)){throw 'Portable update installed an uninstaller'}
+$lockedBackup=[IO.File]::Open($backup,'Open','Read','Read')
+try{
+    Invoke-StillbarSetup '/UPDATE=inactive' -ExpectFailure
+    Assert-StillbarFiles
+}finally{$lockedBackup.Dispose()}
 $original=[IO.File]::ReadAllBytes($exe)
 [IO.File]::WriteAllText($exe,'previous version')
 $locked=[IO.File]::Open((Join-Path $install 'Stillbar.Core.dll'),'Open','Read','Read')
@@ -67,7 +75,7 @@ try{
 Assert-StillbarFiles
 Invoke-StillbarSetup '/UPDATE=inactive'
 Assert-StillbarFiles
-Write-Output 'PASS: in-place update, locked DLL rollback, retry, custom files and settings'
+Write-Output 'PASS: in-place update, locked backup, locked DLL rollback, retry and byte-identical settings'
 if($CleanRunner){
     # Exercise the PID handoff on an isolated desktop. The player stays disabled.
     $client=Start-Process -FilePath (Get-Process -Id $PID).Path -WindowStyle Hidden -PassThru `
@@ -81,6 +89,8 @@ if($CleanRunner){
         Start-Sleep -Milliseconds 200
     }while([DateTime]::UtcNow -lt $deadline)
     if(!$app -or !$app.MainWindowHandle){throw 'Stillbar did not relaunch'}
+    . (Join-Path $PSScriptRoot 'settings-window.ps1')
+    Assert-StillbarSettingsWindow $app.MainWindowHandle $ini
     Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait
     if(!$app.WaitForExit(10000)){throw 'Relaunched app did not exit'}
     Assert-StillbarFiles

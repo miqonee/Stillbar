@@ -32,6 +32,8 @@ Var Backup
 Var Portable
 Var Relaunch
 Var ErrorText
+Var PathCaption
+Var PathText
 
 Page custom Options OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -46,18 +48,37 @@ Function Options
     ${If} $0 == error
         Abort
     ${EndIf}
-    ${NSD_CreateLabel} 0 5u 100% 15u "Папка программы"
+    ${NSD_CreateLabel} 0 5u 100% 15u "Папка программы · Нажмите на путь, чтобы скопировать"
+    Pop $PathCaption
+    ${NSD_CreateLink} 0 22u 100% 26u "$INSTDIR"
     Pop $0
-    ${NSD_CreateLabel} 0 22u 100% 26u "$INSTDIR"
-    Pop $0
+    ${NSD_OnClick} $0 CopyInstallPath
+    ${NSD_CreateText} 0 0 1u 1u "$INSTDIR"
+    Pop $PathText
+    ShowWindow $PathText ${SW_HIDE}
     ${NSD_CreateCheckbox} 0 51u 100% 15u "Подготовить Stillbar Media для Яндекс Браузера"
     Pop $BrowserOption
-    ${NSD_Check} $BrowserOption
+    ${If} $Browser == 1
+        ${NSD_Check} $BrowserOption
+    ${EndIf}
     ${NSD_CreateLabel} 10u 72u 95% 44u "В комплекте уже есть расширение и компонент связи. После установки Stillbar покажет, как добавить папку в Яндекс в режиме разработчика."
     Pop $0
     ${NSD_CreateLabel} 0 121u 100% 20u "Для других браузеров с медиасессиями Windows расширение не требуется."
     Pop $0
     nsDialogs::Show
+FunctionEnd
+
+Function CopyInstallPath
+    Pop $0
+    System::Call 'user32::GetClipboardSequenceNumber() i.r1'
+    SendMessage $PathText ${EM_SETSEL} 0 -1
+    SendMessage $PathText ${WM_COPY} 0 0
+    System::Call 'user32::GetClipboardSequenceNumber() i.r2'
+    ${If} $1 != $2
+        ${NSD_SetText} $PathCaption "Путь к папке программы скопирован."
+    ${Else}
+        ${NSD_SetText} $PathCaption "Не удалось скопировать путь. Нажмите ещё раз."
+    ${EndIf}
 FunctionEnd
 
 Function OptionsLeave
@@ -106,6 +127,13 @@ Function .onInit
         ${EndIf}
     ${EndIf}
     ${If} $Portable == 0
+        ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+        ${If} $0 == $INSTDIR
+            ReadRegStr $1 HKCU "Software\Chromium\NativeMessagingHosts\org.stillbar.media" ""
+            ${If} $1 == ""
+                StrCpy $Browser 0
+            ${EndIf}
+        ${EndIf}
         FindWindow $0 "Stillbar.Settings"
         ${If} $0 != 0
             MessageBox MB_ICONEXCLAMATION "Завершите Stillbar кнопкой «Завершить работу» и повторите установку." /SD IDOK
@@ -162,6 +190,7 @@ FunctionEnd
 !macroend
 
 Function Cleanup
+    Delete "$Stage\settings.snapshot"
     !insertmacro Payload Cleanup
     !insertmacro Cleanup "Uninstall.exe"
     RMDir "$Stage\browser-extension"
@@ -194,6 +223,15 @@ Section "Stillbar"
     IfErrors stageFailed
     SetOutPath "$INSTDIR"
     IfErrors stageFailed
+    ; Preserve the original INI, including unknown keys, before touching the binaries.
+    ${If} ${FileExists} "$INSTDIR\settings.ini"
+        StrCpy $ErrorText "Не удалось создать резервную копию настроек. Файлы программы не изменены."
+        System::Call 'kernel32::CopyFileW(w "$INSTDIR\settings.ini", w "$Stage\settings.snapshot", i 1) i.r0'
+        StrCmp $0 0 stageFailed
+        SetFileAttributes "$Stage\settings.snapshot" NORMAL
+        System::Call 'kernel32::MoveFileExW(w "$Stage\settings.snapshot", w "$INSTDIR\settings.before-update.ini", i 9) i.r0'
+        StrCmp $0 0 stageFailed
+    ${EndIf}
     StrCpy $ErrorText "Один из файлов Stillbar занят. Закройте программу и повторите установку."
     !insertmacro Payload Install
     ${If} $Portable == 0
@@ -240,15 +278,20 @@ relaunchFailed:
 stageFailed:
     SetOutPath "$INSTDIR"
     Call Cleanup
-    Goto failed
+    Goto resumePrevious
 rollback:
     !insertmacro Payload Restore
     ${If} $Portable == 0
         !insertmacro Restore "Uninstall.exe"
     ${EndIf}
     Call Cleanup
+resumePrevious:
     ${If} $Relaunch == 1
-        Exec '"$INSTDIR\Stillbar.exe"'
+        ${If} $Updating == "active"
+            Exec '"$INSTDIR\Stillbar.exe" --background'
+        ${Else}
+            Exec '"$INSTDIR\Stillbar.exe"'
+        ${EndIf}
     ${EndIf}
     Goto failed
 restoreFailed:

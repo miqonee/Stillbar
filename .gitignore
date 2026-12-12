@@ -6,6 +6,8 @@ artifacts/
 *.obj
 *.res
 settings.ini
+settings.before-update.ini
+settings.before-import.ini
 .tools/
 artifacts-*/
 *.log

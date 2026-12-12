@@ -26,7 +26,7 @@ try {
     if (-not $ProbeOnly) {
         & rc.exe /nologo "/I$taskbarRoot\assets" "/fo$taskbarBuild\app.res" "$taskbarRoot\src\app.rc"
         if ($LASTEXITCODE -ne 0) { throw 'Icon/resource compilation failed.' }
-        & cl.exe @taskbarFlags /WX "$taskbarRoot\src\main.cpp" "$taskbarRoot\src\updates.cpp" "$taskbarBuild\app.res" "/Fe:$taskbarDist\Stillbar.exe" /link user32.lib advapi32.lib ole32.lib oleaut32.lib shell32.lib propsys.lib comctl32.lib gdi32.lib version.lib dwmapi.lib uxtheme.lib winhttp.lib windowsapp.lib bcrypt.lib /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTINPUT:$taskbarRoot\src\app.manifest" /DYNAMICBASE /NXCOMPAT
+        & cl.exe @taskbarFlags /WX "$taskbarRoot\src\main.cpp" "$taskbarRoot\src\updates.cpp" "$taskbarBuild\app.res" "/Fe:$taskbarDist\Stillbar.exe" /link user32.lib advapi32.lib ole32.lib oleaut32.lib shell32.lib propsys.lib comctl32.lib comdlg32.lib gdi32.lib version.lib dwmapi.lib uxtheme.lib winhttp.lib windowsapp.lib bcrypt.lib /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTINPUT:$taskbarRoot\src\app.manifest" /DYNAMICBASE /NXCOMPAT
         if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed.' }
         & cl.exe @taskbarFlags /WX "$taskbarRoot\tools\media_diagnostics.cpp" "/Fe:$taskbarDist\Stillbar.MediaDiagnostics.exe" /link runtimeobject.lib windowsapp.lib user32.lib shell32.lib advapi32.lib version.lib /SUBSYSTEM:WINDOWS /DYNAMICBASE /NXCOMPAT
         if ($LASTEXITCODE -ne 0) { throw 'Media diagnostics compilation failed.' }

@@ -11,6 +11,7 @@
 #include "browser_store.hpp"
 
 namespace islands::browser {
+inline constexpr wchar_t extensions_url[]=L"browser://extensions";
 inline constexpr wchar_t registry_path[]=L"Software\\Chromium\\NativeMessagingHosts\\org.stillbar.media";
 inline constexpr wchar_t connected_event[]=L"Local\\Stillbar.Yandex.Connected.v1";
 inline constexpr wchar_t disable_event[]=L"Local\\Stillbar.Yandex.Disable.v1";

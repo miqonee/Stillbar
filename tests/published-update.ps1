@@ -28,50 +28,11 @@ $setup=Start-Process -FilePath $baseline -WindowStyle Hidden -ArgumentList "/S /
 if($setup.ExitCode -ne 0 -or (Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne '0.7.1'){
     throw 'Cannot install the original release'
 }
-Set-Content -LiteralPath $ini -Value '[Appearance]','Radius=19' -Encoding ascii
+Set-Content -LiteralPath $ini -Encoding ascii -Value @('[Appearance]','Radius=19','Opacity=29','Opacity0=57','Opacity1=58','PopupOpacity=58',
+    'AppsAutoSize=0','AppsWidth=672','[Window]','Width=832','Height=681','[Future]','PreserveMe=42')
 $before=(Get-FileHash -LiteralPath $ini).Hash
 
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class StillbarTestWindow {
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent,int id);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string cls,string title);
-    public static IntPtr Page(IntPtr parent) {
-        var child = FindWindowEx(parent, IntPtr.Zero, "Stillbar.SettingsPage", null);
-        if (child == IntPtr.Zero) throw new Exception("Cannot find Stillbar settings page");
-        return child;
-    }
-    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-    static extern IntPtr SendMessageTimeout(IntPtr window,uint msg,IntPtr wParam,StringBuilder text,uint flags,uint timeout,out IntPtr result);
-    public static string Caption(IntPtr window) {
-        var text = new StringBuilder(512);
-        IntPtr result;
-        if (window == IntPtr.Zero || SendMessageTimeout(window,13,(IntPtr)text.Capacity,text,2,5000,out result)==IntPtr.Zero)
-            throw new Exception("Cannot read Stillbar control");
-        return text.ToString();
-    }
-    public static void Click(IntPtr button) {
-        IntPtr result;
-        if (!IsWindowVisible(button) || !IsWindowEnabled(button) ||
-            SendMessageTimeout(button,0x00F5,IntPtr.Zero,null,2,10000,out result)==IntPtr.Zero)
-            throw new Exception("Cannot click Stillbar button");
-    }
-}
-'@
-function Get-StillbarWindow([Diagnostics.Process]$Process){
-    $deadline=[DateTime]::UtcNow.AddSeconds(20)
-    do {
-        $Process.Refresh()
-        if($Process.HasExited){throw "Stillbar exited with code $($Process.ExitCode)"}
-        if($Process.MainWindowHandle -ne [IntPtr]::Zero){return $Process.MainWindowHandle}
-        Start-Sleep -Milliseconds 200
-    }while([DateTime]::UtcNow -lt $deadline)
-    throw 'No Stillbar settings window'
-}
+. (Join-Path $PSScriptRoot 'settings-window.ps1')
 $client=[Diagnostics.Process]::Start($exe)
 $window=Get-StillbarWindow $client
 [StillbarTestWindow]::Click([StillbarTestWindow]::GetDlgItem($window,63))
@@ -116,6 +77,8 @@ foreach($file in Get-ChildItem -LiteralPath $expected -Recurse -File){
     if((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw "Unexpected installed file $target"}
 }
 if((Get-FileHash -LiteralPath $ini).Hash -ne $before){throw 'User settings changed during update'}
+if((Get-FileHash -LiteralPath (Join-Path $install 'settings.before-update.ini')).Hash -ne $before){throw 'Incorrect backup'}
+Assert-StillbarSettingsWindow $window $ini
 Write-Output "PASS: one click from 0.7.1 to $versionText, new process, correct payload, settings intact"
 Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait
 if(!$new.WaitForExit(10000)){throw 'Updated application did not exit'}

@@ -8,8 +8,9 @@ inline std::wstring program_path() {
     wchar_t path[32768]{};GetModuleFileNameW(nullptr,path,ARRAYSIZE(path));return path;
 }
 inline std::wstring config_path() { return (std::filesystem::path(program_path()).parent_path()/L"settings.ini").wstring(); }
-inline Settings load_settings() {
-    Settings value;const auto path=config_path();
+inline int opacity_percent(double value) { return static_cast<int>(std::lround(value*100)); }
+inline Settings load_settings(const std::wstring& path=config_path()) {
+    Settings value;
     const auto read=[&](const wchar_t* key,int fallback){return static_cast<int>(GetPrivateProfileIntW(L"Appearance",key,fallback,path.c_str()));};
     value.radius=read(L"Radius",12);value.inset=read(L"Inset",4);value.opacity=read(L"Opacity",90)/100.;value.animation_ms=read(L"AnimationMs",180);value.advanced=read(L"Advanced",0);
     value.mode=static_cast<AppearanceMode>(read(L"Mode",0));value.compact_background=read(L"CompactBackground",0);
@@ -25,18 +26,18 @@ inline Settings load_settings() {
     }
     return normalize(value);
 }
-inline bool save_settings(Settings value) {
-    value=normalize(value);const auto path=config_path();bool ok=true;
+inline bool save_settings(Settings value,const std::wstring& path=config_path()) {
+    value=normalize(value);bool ok=true;
     const auto write=[&](const wchar_t* key,int number){const auto text=std::to_wstring(number);ok=WritePrivateProfileStringW(L"Appearance",key,text.c_str(),path.c_str()) && ok;};
-    write(L"Radius",static_cast<int>(value.radius));write(L"Inset",static_cast<int>(value.inset));write(L"Opacity",static_cast<int>(std::lround(value.opacity*100)));write(L"AnimationMs",value.animation_ms);write(L"Advanced",value.advanced);
+    write(L"Radius",static_cast<int>(value.radius));write(L"Inset",static_cast<int>(value.inset));write(L"Opacity",opacity_percent(value.opacity));write(L"AnimationMs",value.animation_ms);write(L"Advanced",value.advanced);
     write(L"Mode",static_cast<int>(value.mode));write(L"CompactBackground",value.compact_background);
     write(L"PlayerOutline",value.player_outline);
     write(L"PopupBlur",value.popup_blur);
-    write(L"PopupOpacity",static_cast<int>(std::lround(value.popup_opacity*100)));write(L"PopupRadius",static_cast<int>(value.popup_radius));write(L"PopupOutline",value.popup_outline);
+    write(L"PopupOpacity",opacity_percent(value.popup_opacity));write(L"PopupRadius",static_cast<int>(value.popup_radius));write(L"PopupOutline",value.popup_outline);
     write(L"PopupVisualizer",value.popup_visualizer);
     write(L"PopupGap",static_cast<int>(value.popup_gap));write(L"IslandBlur",value.island_blur);
     write(L"AppsAutoSize",value.apps_autosize);write(L"AppsWidth",static_cast<int>(value.apps_width));
-    for(int index=0;index<3;++index){const auto suffix=std::to_wstring(index);write((L"Radius"+suffix).c_str(),static_cast<int>(value.radii[index]));write((L"Opacity"+suffix).c_str(),static_cast<int>(std::lround(value.opacities[index]*100)));}
+    for(int index=0;index<3;++index){const auto suffix=std::to_wstring(index);write((L"Radius"+suffix).c_str(),static_cast<int>(value.radii[index]));write((L"Opacity"+suffix).c_str(),opacity_percent(value.opacities[index]));}
     return ok;
 }
 inline bool autostart_enabled() {

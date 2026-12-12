@@ -8,6 +8,8 @@
 
 namespace islands::modern {
 constexpr UINT focus_changed=WM_APP+120;
+constexpr int address_copy_id=89,extension_copy_id=83,settings_copy_id=90;
+inline bool copy_field(UINT id){return id==address_copy_id || id==extension_copy_id || id==settings_copy_id;}
 struct Palette {
     bool dark=false;
     COLORREF background=RGB(243,243,243),sidebar=RGB(237,238,240),card=RGB(255,255,255),line=RGB(222,224,228),text=RGB(28,30,34),muted=RGB(102,106,115),accent=RGB(0,103,192),selected=RGB(224,235,247);
@@ -37,11 +39,22 @@ inline void button(DRAWITEMSTRUCT const& item,Palette const& palette,HFONT font,
     const bool sidebar=nav || item.CtlID==14 || item.CtlID==88;wchar_t parent_type[64]{};GetClassNameW(GetParent(item.hwndItem),parent_type,64);
     auto rect=item.rcItem;const auto background=sidebar?palette.sidebar:!wcscmp(parent_type,L"Stillbar.SettingsPage")?palette.card:palette.background;
     fill(item.hDC,rect,background);InflateRect(&rect,-px(1),-px(1));
-    const auto base=nav?(selected?palette.selected:palette.sidebar):primary?palette.accent:palette.card;
+    const bool copy=copy_field(item.CtlID);
+    const auto base=nav?(selected?palette.selected:palette.sidebar):primary?palette.accent:copy?blend(palette.card,palette.accent,13):palette.card;
     const auto color=disabled?palette.card:pressed?blend(base,palette.background,24):hovered(item.hwndItem)?blend(base,palette.text,6):base;
     rounded(item.hDC,rect,px(5),color,nav || primary?color:palette.line);SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,disabled?palette.muted:primary?(palette.dark?palette.background:RGB(255,255,255)):palette.text);
     const auto old_font=SelectObject(item.hDC,font);wchar_t caption[256]{};GetWindowTextW(item.hwndItem,caption,256);
-    if(nav){
+    if(copy){
+        auto symbol=rect;symbol.left=rect.right-px(34);symbol.right-=px(6);
+        SetTextColor(item.hDC,disabled?palette.muted:palette.accent);
+        SelectObject(item.hDC,symbols);
+        DrawTextW(item.hDC,GetPropW(item.hwndItem,L"Stillbar.Copied")?L"\xE73E":L"\xE8C8",-1,&symbol,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        SelectObject(item.hDC,font);
+        rect.left+=px(12);rect.right-=px(40);
+        std::wstring value(static_cast<size_t>(GetWindowTextLengthW(item.hwndItem))+1,L'\0');
+        GetWindowTextW(item.hwndItem,value.data(),static_cast<int>(value.size()));
+        DrawTextW(item.hDC,value.c_str(),-1,&rect,DT_NOPREFIX|DT_SINGLELINE|DT_VCENTER|DT_PATH_ELLIPSIS|DT_END_ELLIPSIS);
+    }else if(nav){
         const wchar_t* icons[]{L"\xE7F4",L"\xE8A9",L"\xE8D6",L"\xE713",L"\xE774"};auto icon=rect;icon.left+=px(15);icon.right=icon.left+px(22);SelectObject(item.hDC,symbols);DrawTextW(item.hDC,icons[item.CtlID-60],-1,&icon,DT_CENTER|DT_VCENTER|DT_SINGLELINE);SelectObject(item.hDC,font);rect.left+=px(48);
         if(selected){auto mark=rect;mark.left=item.rcItem.left+px(2);mark.right=mark.left+px(3);mark.top+=px(12);mark.bottom-=px(12);rounded(item.hDC,mark,px(2),palette.accent,palette.accent);}
         DrawTextW(item.hDC,caption,-1,&rect,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
@@ -86,6 +99,9 @@ inline void paint_control(HWND window,UINT message,WPARAM wparam,Palette const& 
 }
 inline LRESULT CALLBACK control_paint(HWND window,UINT message,WPARAM wparam,LPARAM lparam,UINT_PTR id,DWORD_PTR data){
     if(message==WM_NCDESTROY){RemoveWindowSubclass(window,control_paint,id);return DefSubclassProc(window,message,wparam,lparam);}
+    if(message==WM_SETCURSOR && LOWORD(lparam)==HTCLIENT && copy_field(GetDlgCtrlID(window)) && IsWindowEnabled(window)){
+        SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
+    }
     wchar_t type[32]{};GetClassNameW(window,type,32);const bool owner=!_wcsicmp(type,L"Button") && (GetWindowLongPtrW(window,GWL_STYLE)&BS_TYPEMASK)==BS_OWNERDRAW;
     if(!owner && (message==WM_PAINT || message==WM_PRINTCLIENT)){paint_control(window,message,wparam,*reinterpret_cast<const Palette*>(data));return 0;}
     if(!owner && message==WM_ERASEBKGND)return 1;

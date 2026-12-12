@@ -3,8 +3,9 @@
     struct Placement{HWND window;int x,y,width,height;};
     std::vector<Placement> placements;
     std::array<HWND,5> navigation{};
-    HWND browser_label=nullptr,browser_hint=nullptr,browser_connect=nullptr,browser_check=nullptr,browser_disable=nullptr,browser_developer=nullptr;
-    HWND browser_folder=nullptr,browser_steps=nullptr,browser_location=nullptr,browser_note=nullptr;
+    HWND browser_label=nullptr,browser_hint=nullptr,browser_connect=nullptr,browser_check=nullptr,browser_disable=nullptr;
+    HWND browser_folder=nullptr,browser_steps=nullptr,browser_address=nullptr,browser_intro=nullptr,browser_location=nullptr,browser_note=nullptr;
+    HWND settings_location=nullptr,settings_note=nullptr,settings_import=nullptr,copied_field=nullptr;
     HWND update_hint=nullptr,update_action=nullptr,release_notes=nullptr,quick_update=nullptr;
     islands::updates::Job updates;
     std::optional<islands::updates::Release> available;
@@ -61,9 +62,9 @@
         advanced_hint=control(L"STATIC",L"",SS_LEFT,74);mode_link=control(L"BUTTON",L"Перейти к выбору режима",BS_OWNERDRAW|WS_TABSTOP,73);
         apps_auto=control(L"BUTTON",L"Автоматическая ширина по значкам приложений",BS_AUTOCHECKBOX|WS_TABSTOP,58);
         page_hint=control(L"STATIC",L"",SS_LEFT,52);popup_hint=control(L"STATIC",L"Для предпросмотра запустите музыку. Карточка остаётся открытой при настройке.",SS_LEFT,53);
-        slider(0,L"Скругление панели",0,24,static_cast<int>(settings.radius));slider(1,L"Отступ от края экрана",0,16,static_cast<int>(settings.inset));slider(2,L"Непрозрачность заливки",0,100,static_cast<int>(settings.opacity*100));slider(3,L"Плавность движения",0,400,settings.animation_ms);
-        for(int index=0;index<3;++index){const wchar_t* labels[]{L"Плеер",L"Приложения",L"Системный трей"};island_labels[index]=control(L"STATIC",labels[index],SS_LEFT,30+index);slider(4+index,L"Радиус",0,24,static_cast<int>(settings.radii[index]));slider(7+index,L"Заливка",0,100,static_cast<int>(settings.opacities[index]*100));}
-        slider(10,L"Сила размытия",0,48,settings.popup_blur);slider(11,L"Скругление карточки",0,24,static_cast<int>(settings.popup_radius));slider(12,L"Непрозрачность заливки",0,100,static_cast<int>(settings.popup_opacity*100));
+        slider(0,L"Скругление панели",0,24,static_cast<int>(settings.radius));slider(1,L"Отступ от края экрана",0,16,static_cast<int>(settings.inset));slider(2,L"Непрозрачность заливки",0,100,islands::opacity_percent(settings.opacity));slider(3,L"Плавность движения",0,400,settings.animation_ms);
+        for(int index=0;index<3;++index){const wchar_t* labels[]{L"Плеер",L"Приложения",L"Системный трей"};island_labels[index]=control(L"STATIC",labels[index],SS_LEFT,30+index);slider(4+index,L"Радиус",0,24,static_cast<int>(settings.radii[index]));slider(7+index,L"Заливка",0,100,islands::opacity_percent(settings.opacities[index]));}
+        slider(10,L"Сила размытия",0,48,settings.popup_blur);slider(11,L"Скругление карточки",0,24,static_cast<int>(settings.popup_radius));slider(12,L"Непрозрачность заливки",0,100,islands::opacity_percent(settings.popup_opacity));
         slider(13,L"Сила размытия островков",0,48,settings.island_blur);slider(14,L"Отступ карточки от панели задач",0,48,static_cast<int>(settings.popup_gap));slider(15,L"Фиксированная ширина блока приложений",200,1200,static_cast<int>(settings.apps_width));
         preview=control(L"BUTTON",L"Показать карточку",BS_OWNERDRAW|WS_TABSTOP,preview_id);popup_outline=control(L"BUTTON",L"Тонкая рамка вокруг карточки",BS_AUTOCHECKBOX|WS_TABSTOP,popup_outline_id);
         visualizer=control(L"BUTTON",L"Фоновые волны под музыку",BS_AUTOCHECKBOX|WS_TABSTOP,visualizer_id);visualizer_hint=control(L"STATIC",L"Цвет берётся из обложки. Волны усиливаются под звук Windows и не занимают место.",SS_LEFT,56);
@@ -72,11 +73,15 @@
         const auto info=environment.describe()+L"\r\nИзменения снимаются при завершении программы.";about_hint=control(L"STATIC",info.c_str(),SS_LEFT,71);folder=control(L"BUTTON",L"Открыть папку программы",BS_OWNERDRAW|WS_TABSTOP,72);
         browser_label=control(L"STATIC",L"",SS_LEFT,78);browser_hint=control(L"STATIC",L"",SS_LEFT,79);
         browser_connect=control(L"BUTTON",L"Подключить Яндекс Браузер",BS_OWNERDRAW|WS_TABSTOP,75);browser_check=control(L"BUTTON",L"Проверить связь",BS_OWNERDRAW|WS_TABSTOP,76);browser_disable=control(L"BUTTON",L"Отключить",BS_OWNERDRAW|WS_TABSTOP,77);
-        browser_developer=control(L"BUTTON",L"Скопировать путь",BS_OWNERDRAW|WS_TABSTOP,80);
+        browser_intro=control(L"STATIC",L"",SS_LEFT,80);
+        browser_address=control(L"BUTTON",islands::browser::extensions_url,BS_OWNERDRAW|WS_TABSTOP,islands::modern::address_copy_id);
         browser_folder=control(L"BUTTON",L"Открыть папку",BS_OWNERDRAW|WS_TABSTOP,81);
         browser_steps=control(L"STATIC",L"",SS_LEFT,82);
-        browser_location=control(L"STATIC",L"",SS_LEFT,83);
+        browser_location=control(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,islands::modern::extension_copy_id);
         browser_note=control(L"STATIC",L"",SS_LEFT,84);
+        settings_note=control(L"STATIC",L"Файл настроек · Нажмите на путь, чтобы скопировать",SS_LEFT,91);
+        settings_location=control(L"BUTTON",islands::config_path().c_str(),BS_OWNERDRAW|WS_TABSTOP,islands::modern::settings_copy_id);
+        settings_import=control(L"BUTTON",L"Импорт из INI…",BS_OWNERDRAW|WS_TABSTOP,92);
         update_action=control(L"BUTTON",L"Проверить обновления",BS_OWNERDRAW|WS_TABSTOP,85);
         release_notes=control(L"BUTTON",L"Релизы на GitHub",BS_OWNERDRAW|WS_TABSTOP,86);
         update_hint=control(L"STATIC",L"Обновления из GitHub Releases",SS_LEFT,87);
@@ -149,14 +154,16 @@
             card(0,216);show(about,24,16,w,36);show(about_hint,24,58,w,48);
             show(update_hint,24,110,w,48);show(update_action,24,163,224,36);
             show(release_notes,260,163,178,36);
-            card(230,118);show(autostart,24,246,w,28);show(folder,24,290,252,34);extent=364;
+            card(230,188);show(autostart,24,246,w,28);show(settings_note,24,285,w,24);
+            show(settings_location,24,313,w,38);show(folder,24,365,238,36);show(settings_import,274,365,164,36);extent=434;
         }else{
             const int w=body_width-60;
             card(0,148);show(browser_label,24,16,w,25);show(browser_hint,24,47,w,46);
             show(browser_connect,24,96,260,36);show(browser_check,296,96,142,36);
-            card(162,212);show(browser_steps,24,178,w,84);show(browser_location,24,268,w,44);
-            show(browser_developer,24,320,184,36);show(browser_folder,218,320,166,36);
-            card(388,118);show(browser_note,24,404,w,45);show(browser_disable,24,455,152,36);extent=522;
+            card(162,216);show(browser_intro,24,177,w,23);show(browser_address,24,205,w,38);
+            show(browser_steps,24,253,w,65);show(browser_location,24,324,w,38);
+            card(392,124);show(browser_note,24,408,w,46);show(browser_folder,24,464,166,36);
+            show(browser_disable,202,464,152,36);extent=532;
         }
         if(page==4 && IsWindowVisible(window))SetTimer(window,browser_timer,2000,nullptr);else KillTimer(window,browser_timer);if(page==4)browser_status();
         if(page==0)SetWindowTextW(mode_label,L"Режим панели");
@@ -192,7 +199,13 @@
     }
     void install_update(){
         if(!available || updates.busy())return;
+        if(!flush_settings()){
+            show_updates();
+            SetWindowTextW(update_hint,L"Не удалось сохранить настройки. Проверьте доступ к папке Stillbar и повторите обновление.");
+            return;
+        }
         if(start_job(available)){
+            EnableWindow(settings_import,FALSE);
             SetWindowTextW(update_action,L"Загрузка…");
             SetWindowTextW(update_hint,L"Скачиваю установщик и проверяю SHA-256…");
         }
@@ -208,7 +221,9 @@
             UpdateWindow(update_action);UpdateWindow(update_hint);
             const auto directory=std::filesystem::path(islands::program_path()).parent_path();
             const bool resume=wanted && session && session->phase()!=islands::Phase::failed;
-            if(session && FAILED(session->stop())){
+            if(!flush_settings()){
+                result->message=L"Настройки не сохранены. Проверьте доступ к папке Stillbar и повторите обновление.";
+            }else if(session && FAILED(session->stop())){
                 result->message=L"Не удалось освободить панель задач. Закройте Stillbar и повторите попытку.";
             }else{
                 session.reset();wanted=false;
@@ -220,7 +235,7 @@
             }
         }
         available=std::move(result->available);
-        EnableWindow(update_action,TRUE);EnableWindow(quick_update,TRUE);
+        EnableWindow(update_action,TRUE);EnableWindow(quick_update,TRUE);EnableWindow(settings_import,TRUE);
         const auto label=available?L"Обновить до "+available->tag.substr(1):std::wstring(L"Проверить обновления");
         SetWindowTextW(update_action,label.c_str());
         SetWindowTextW(quick_update,label.c_str());
@@ -234,6 +249,11 @@
     void browser_notice(std::wstring text){
         browser_feedback=std::move(text);browser_feedback_until=GetTickCount64()+5000;
     }
+    bool browser_folder_ready()const{
+        const auto path=islands::browser::extension_path();
+        return !path.empty() && islands::browser::prepared() &&
+            GetFileAttributesW((path/L"manifest.json").c_str())!=INVALID_FILE_ATTRIBUTES;
+    }
     void browser_status(){
         namespace browser=islands::browser;
         if(!browser_label)return;
@@ -241,12 +261,12 @@
         const bool connected=prepared && browser::connected();
         const bool published=browser::store_available();
         const auto extension=browser::extension_path();
-        const bool ready=prepared && GetFileAttributesW((extension/L"manifest.json").c_str())!=INVALID_FILE_ATTRIBUTES;
+        const bool ready=browser_folder_ready();
         if(browser_open_until){
             if(browser::event_signalled(L"Local\\Stillbar.Yandex.ExtensionsOpened.v1")){
                 browser_open_until=0;browser_notice(L"Яндекс открыл страницу расширений.");
             }else if(browser::event_signalled(L"Local\\Stillbar.Yandex.ExtensionsFailed.v1") || GetTickCount64()>=browser_open_until){
-                browser_open_until=0;browser_error=L"Вставьте browser://extensions в адресную строку Яндекса.";
+                browser_open_until=0;browser_error=L"Яндекс не ответил. Нажмите на адрес ниже и вставьте его в Яндекс.";
             }
         }
         const auto label=connected?L"Яндекс Браузер  ·  Подключено":prepared?
@@ -257,7 +277,7 @@
         else if(browser_feedback_until>GetTickCount64())hint=browser_feedback;
         else if(connected)hint=L"Stillbar Media на связи. Включите плеер вверху окна и запустите видео или музыку.";
         else if(published)hint=L"Откройте каталог Opera Add-ons в Яндексе и подтвердите добавление Stillbar Media.";
-        else if(ready)hint=L"Файлы готовы. Скопируйте адрес и вставьте его в адресную строку Яндекса.";
+        else if(ready)hint=L"Файлы готовы. Нажмите на адрес или путь ниже, чтобы скопировать.";
         else hint=L"Stillbar Media входит в комплект. Подготовьте подключение, затем добавьте расширение в Яндексе.";
         SetWindowTextW(browser_label,label);SetWindowTextW(browser_hint,hint.c_str());
         SetWindowTextW(browser_connect,connected?L"Открыть страницу расширений":published?
@@ -265,11 +285,12 @@
         EnableWindow(browser_connect,!browser_open_until);
         EnableWindow(browser_disable,prepared);
         EnableWindow(browser_folder,ready);
+        SetWindowTextW(browser_intro,connected?L"Страница расширений · Нажмите для копирования":
+            L"1. Нажмите на адрес и вставьте его в Яндекс.");
         SetWindowTextW(browser_steps,connected?
-            L"Если медиа не появилось, обновите вкладку с плеером.\r\nПосле обновления файлов расширения откройте страницу расширений и нажмите «Обновить» на карточке Stillbar Media.":
-            L"1. Откройте browser://extensions в Яндексе.\r\n2. Включите «Режим разработчика» и нажмите «Загрузить распакованное расширение».\r\n3. Вставьте путь к папке и подтвердите выбор.");
-        SetWindowTextW(browser_location,ready?extension.c_str():L"Папка расширения будет создана при подключении.");
-        SetWindowTextW(browser_developer,ready?L"Скопировать путь":L"Подготовить папку");
+            L"После установки обновите вкладку с плеером. Для копирования пути нажмите на папку ниже.":
+            L"2. Включите «Режим разработчика» и нажмите «Загрузить распакованное расширение».\r\n3. Нажмите на путь и вставьте его в поле выбора папки.");
+        SetWindowTextW(browser_location,ready?extension.c_str():L"Подготовить папку и скопировать путь");
         SetWindowTextW(browser_note,L"Установка из папки работает в режиме разработчика. Если Яндекс отключит расширение при запуске, нажмите «Включить».");
     }
     bool prepare_local(){
@@ -289,25 +310,44 @@
         browser_error.clear();
         if(browser::prepared() && browser::connected()){
             if(browser::open_extension_page(window))browser_open_until=GetTickCount64()+6000;
-            else browser_error=L"Откройте browser://extensions вручную в Яндексе.";
+            else browser_error=L"Нажмите на адрес ниже и вставьте его в Яндекс.";
         }else if(browser::store_available()){
             const auto directory=std::filesystem::path(islands::program_path()).parent_path();
             if(browser::prepare_store(directory)!=ERROR_SUCCESS)browser_error=L"Не удалось подготовить компонент. Проверьте файлы Stillbar.";
             else if(!browser::open_store(window))browser_error=L"Не удалось открыть каталог. Проверьте установку Яндекс Браузера.";
-        }else if(prepare_local()){
-            if(browser::copy_text(window,L"browser://extensions"))browser_notice(L"Адрес скопирован. В Яндексе нажмите Ctrl+L, Ctrl+V и Enter.");
-            else browser_error=L"Откройте browser://extensions вручную в Яндексе.";
-        }
+        }else if(browser_folder_ready() || prepare_local()){copy_path(browser_address);return;}
         browser_status();
     }
-    void prepare_browser_developer(){
-        browser_error.clear();
-        if(prepare_local()){
-            if(islands::browser::copy_text(window,islands::browser::extension_path().wstring()))
-                browser_notice(L"Путь скопирован. Нажмите Ctrl+V в окне выбора папки Яндекса.");
-            else browser_error=L"Не удалось скопировать путь. Выберите папку, указанную ниже.";
+    void clear_copy_feedback(){
+        KillTimer(window,copy_timer);
+        if(!copied_field)return;
+        RemovePropW(copied_field,L"Stillbar.Copied");
+        InvalidateRect(copied_field,nullptr,FALSE);
+        if(copied_field==settings_location)SetWindowTextW(settings_note,L"Файл настроек · Нажмите на путь, чтобы скопировать");
+        copied_field=nullptr;
+    }
+    void copy_path(HWND field){
+        namespace browser=islands::browser;
+        clear_copy_feedback();
+        const bool config=field==settings_location,address=field==browser_address;
+        if(!config){
+            browser_error.clear();browser_feedback_until=0;browser_open_until=0;
+            if(!address && !browser_folder_ready() && !prepare_local()){browser_status();return;}
         }
-        browser_status();
+        const std::wstring text=config?islands::config_path():address?browser::extensions_url:browser::extension_path().wstring();
+        const bool copied=browser::copy_text(window,text);
+        if(copied)SetPropW(field,L"Stillbar.Copied",field);
+        copied_field=field;
+        InvalidateRect(field,nullptr,FALSE);
+        SetTimer(window,copy_timer,3500,nullptr);
+        constexpr auto error=L"Буфер обмена недоступен. Нажмите ещё раз.";
+        if(config)SetWindowTextW(settings_note,copied?L"Путь к файлу настроек скопирован.":error);
+        else{
+            if(copied)browser_notice(address?L"Адрес скопирован. В Яндексе нажмите Ctrl+L, Ctrl+V и Enter.":
+                L"Путь скопирован. Нажмите Ctrl+V в окне выбора папки Яндекса.");
+            else browser_error=error;
+            browser_status();
+        }
     }
     void show_browser_folder(){
         browser_error.clear();
@@ -326,9 +366,51 @@
         int value=scroll;if(wheel)value-=wheel*48/WHEEL_DELTA;else switch(action){case SB_LINEUP:value-=32;break;case SB_LINEDOWN:value+=32;break;case SB_PAGEUP:value-=body_height-32;break;case SB_PAGEDOWN:value+=body_height-32;break;case SB_TOP:value=0;break;case SB_BOTTOM:value=extent;break;case SB_THUMBTRACK:{SCROLLINFO info{sizeof(info),SIF_TRACKPOS};GetScrollInfo(body,SB_VERT,&info);value=info.nTrackPos;break;}default:return;}
         value=std::clamp(value,0,std::max(0,extent-body_height));if(value==scroll)return;scroll=value;SetScrollPos(body,SB_VERT,scroll,TRUE);place_content();
     }
+    bool appearance_pending=false,size_pending=false;
+    bool flush_settings(){
+        if(!appearance_pending && !size_pending)return true;
+        if(appearance_pending)appearance_pending=!islands::save_settings(settings);
+        if(size_pending)save_window_size();
+        update_status();
+        return !appearance_pending && !size_pending;
+    }
     void save_window_size(){
-        if(IsZoomed(window) || IsIconic(window))return;RECT rect{};GetClientRect(window,&rect);const auto path=islands::config_path();
-        const auto width=std::to_wstring(MulDiv(rect.right,96,dpi)),height=std::to_wstring(MulDiv(rect.bottom,96,dpi));WritePrivateProfileStringW(L"Window",L"Width",width.c_str(),path.c_str());WritePrivateProfileStringW(L"Window",L"Height",height.c_str(),path.c_str());
+        if(IsZoomed(window) || IsIconic(window))return;
+        RECT rect{};GetClientRect(window,&rect);const auto path=islands::config_path();
+        const auto width=std::to_wstring(MulDiv(rect.right,96,dpi)),height=std::to_wstring(MulDiv(rect.bottom,96,dpi));
+        size_pending=!WritePrivateProfileStringW(L"Window",L"Width",width.c_str(),path.c_str()) ||
+                     !WritePrivateProfileStringW(L"Window",L"Height",height.c_str(),path.c_str());
+    }
+    void import_settings(){
+        if(!IsWindowEnabled(settings_import))return;
+        clear_copy_feedback();
+        if(!flush_settings()){
+            SetWindowTextW(settings_note,L"Сначала сохраните текущие настройки. Проверьте доступ к папке.");
+            return;
+        }
+        const auto current=std::filesystem::path(islands::config_path());
+        const auto directory=current.parent_path();
+        wchar_t file[32768]{};
+        OPENFILENAMEW picker{sizeof(picker)};
+        picker.hwndOwner=window;picker.lpstrFile=file;picker.nMaxFile=ARRAYSIZE(file);
+        picker.lpstrFilter=L"Настройки Stillbar (*.ini)\0*.ini\0";
+        picker.lpstrInitialDir=directory.c_str();
+        picker.lpstrTitle=L"Выберите файл настроек Stillbar";
+        picker.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+        if(!GetOpenFileNameW(&picker))return;
+        if(!_wcsicmp(file,current.c_str())){SetWindowTextW(settings_note,L"Этот файл уже используется.");return;}
+        if(GetFileAttributesW(current.c_str())!=INVALID_FILE_ATTRIBUTES &&
+           MessageBoxW(window,L"Применить выбранные настройки? Текущие сохранятся в файле settings.before-import.ini.",
+                       L"Импорт в Stillbar",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
+        const auto error=islands::profiles::import_file(file,current);
+        if(error!=ERROR_SUCCESS){
+            SetWindowTextW(settings_note,error==ERROR_INVALID_DATA?L"В файле нет корректных настроек Stillbar.":
+                L"Импорт не удался. Проверьте доступ к файлам.");
+            return;
+        }
+        appearance_pending=false;size_pending=false;
+        reload_settings();layout(true);
+        SetWindowTextW(settings_note,L"Настройки импортированы.");
     }
     void reveal_control(HWND target){
         const auto found=std::find_if(placements.begin(),placements.end(),[&](const Placement& item){return item.window==target;});if(found==placements.end())return;
