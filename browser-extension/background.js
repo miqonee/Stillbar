@@ -1,9 +1,27 @@
 const documents = new Map();
 let nativePort = null;
+let handshake = null;
 let reconnect = null;
 let retryDelay = 1000;
 let nativeConnected = false;
-const publish = (id, state) => { try { nativePort?.postMessage({...state, id}); } catch {} };
+
+function disconnectNative(current) {
+  if (nativePort !== current) return;
+  if (handshake) clearTimeout(handshake);
+  handshake = null;
+  nativePort = null;
+  nativeConnected = false;
+  try { current.disconnect(); } catch {}
+  scheduleReconnect();
+}
+
+function publish(id, state) {
+  // During startup each document retains its most recent state for hello.
+  const current = nativePort;
+  if (!current || !nativeConnected) return;
+  try { current.postMessage({...state, id}); }
+  catch { disconnectNative(current); }
+}
 
 async function normalizeArtwork(blob) {
   const bitmap = await createImageBitmap(blob);
@@ -35,7 +53,8 @@ async function applyArtwork(id, document, blob, generation) {
 }
 
 async function openExtensions() {
-  for (const url of ['browser://extensions/', 'chrome://extensions/']) {
+  const yandex = /YaBrowser/i.test(globalThis.navigator?.userAgent || '');
+  for (const url of (yandex ? ['browser://extensions/', 'chrome://extensions/'] : ['chrome://extensions/'])) {
     try { await chrome.tabs.create({url, active: true}); return true; } catch {}
   }
   return false;
@@ -76,15 +95,20 @@ async function loadArtwork(id, document, url, generation, controller) {
 
 function connect(force = false) {
   if (nativePort || reconnect || (!force && !documents.size)) return;
-  const current = chrome.runtime.connectNative('org.stillbar.media');
+  let current;
+  try { current = chrome.runtime.connectNative('org.stillbar.media'); }
+  catch { scheduleReconnect(); return; }
   nativePort = current;
   current.onMessage.addListener((message) => {
+    if (nativePort !== current) return;
     if (message?.type === 'hello') {
+      if (handshake) clearTimeout(handshake);
+      handshake = null;
       nativeConnected = true;
       retryDelay = 1000;
       for (const [id, document] of documents) {
-        if (document.state) current.postMessage({...document.state, id});
-        document.port.postMessage({type: 'refresh'});
+        if (document.state) publish(id, document.state);
+        try { document.port.postMessage({type: 'refresh'}); } catch {}
       }
     } else if (message?.type === 'command' && typeof message.id === 'string') {
       const document = documents.get(message.id);
@@ -95,8 +119,8 @@ function connect(force = false) {
             .then(() => chrome.windows.update(tab.windowId, {focused: true}))
             .catch(() => {});
         }
-      } else {
-        document?.port.postMessage(message);
+      } else if (['play', 'pause', 'seekto', 'previoustrack', 'nexttrack'].includes(message.action)) {
+        try { document?.port.postMessage(message); } catch {}
       }
     } else if (message?.type === 'artwork_status') {
       const document = documents.get(message.id);
@@ -111,14 +135,18 @@ function connect(force = false) {
     }
   });
   current.onDisconnect.addListener(() => {
-    if (nativePort !== current) return;
-    nativePort = null;
-    nativeConnected = false;
-    if (!documents.size) return;
-    reconnect = setTimeout(() => { reconnect = null; connect(); }, retryDelay);
-    retryDelay = Math.min(retryDelay * 2, 30000);
+    void chrome.runtime.lastError;
+    disconnectNative(current);
   });
-  current.postMessage({type: 'hello', version: 1});
+  handshake = setTimeout(() => disconnectNative(current), 5000);
+  try { current.postMessage({type: 'hello', version: 1}); }
+  catch { disconnectNative(current); }
+}
+
+function scheduleReconnect() {
+  if (reconnect || !documents.size) return;
+  reconnect = setTimeout(() => { reconnect = null; connect(); }, retryDelay);
+  retryDelay = Math.min(retryDelay * 2, 30000);
 }
 
 function validState(message) {
@@ -136,7 +164,9 @@ chrome.runtime.onConnect.addListener((port) => {
   const document = {port, state: null, artworkUrl: '', artworkData: '', incomingArtwork: '', artworkStatus: 'not_provided', artworkBytes: 0, artworkError: '', generation: 0, controller: null};
   documents.set(id, document);
   port.onMessage.addListener((message) => {
+    if (!documents.has(id)) return;
     if (message?.type === 'remove') {
+      if (!document.state) return;
       document.state = null; document.artworkUrl = ''; document.artworkData = ''; document.incomingArtwork = ''; document.artworkStatus = 'not_provided'; document.artworkBytes = 0; document.artworkError = ''; ++document.generation; document.controller?.abort();
       publish(id, {type: 'remove'}); return;
     }
@@ -163,7 +193,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onDisconnect.addListener(() => {
     document.controller?.abort();
     documents.delete(id);
-    try { nativePort?.postMessage({type: 'remove', id}); } catch {}
+    if (document.state) publish(id, {type: 'remove'});
     if (!documents.size) {
       if (reconnect) clearTimeout(reconnect);
       reconnect = null;
@@ -176,6 +206,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id) return;
   if (message?.type === 'open_extensions') { openExtensions().then((opened) => reply({opened})); return true; }
   if (message?.type !== 'connection_status') return;
+  if (!nativePort) {
+    if (reconnect) clearTimeout(reconnect);
+    reconnect = null;
+    connect(true);
+  }
   reply({connected: nativeConnected, documents: documents.size,
     sources: [...documents.values()].filter((document) => document.state).map((document) => ({playing: document.state.playing, artwork: document.artworkStatus, artworkBytes: document.artworkBytes, artworkError: document.artworkError}))});
 });

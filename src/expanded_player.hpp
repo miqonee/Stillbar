@@ -190,8 +190,8 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
         const auto ratio=dragging_ || snapshot_.seek_pending || previewing_?preview_ratio_:timeline.ratio(current);
         const auto display=timeline.known_duration()?static_cast<std::int64_t>(timeline.start+(static_cast<long double>(timeline.end)-timeline.start)*ratio):current;
         updating_=true;
-        const double low=timeline.seekable()?timeline.ratio(std::max(timeline.start,timeline.minimum))*1000:0;
-        const double high=timeline.seekable()?timeline.ratio(std::min(timeline.end,timeline.maximum))*1000:1000;
+        const double low=timeline.seekable()?timeline.ratio(timeline.seek_start())*1000:0;
+        const double high=timeline.seekable()?timeline.ratio(timeline.seek_end())*1000:1000;
         if(slider_.Minimum()!=low || slider_.Maximum()!=high){slider_.Minimum(0);slider_.Maximum(std::max(1.,high));slider_.Minimum(low);}
         if(!dragging_)slider_.Value(std::clamp(ratio*1000,low,std::max(low,high)));
         slider_.IsEnabled(timeline.seekable() && !snapshot_.seek_pending);
@@ -326,6 +326,11 @@ public:
     void anchor_width(double width){if(surface_){const double value=std::max(272.,width);if(std::abs(surface_.Width()-value)>.1)surface_.Width(value);sources_.MaxWidth(std::max(94.,value-24));}}
     void configure(Settings settings,bool dark,TaskbarMaterial material){settings_=settings;dark_=dark;material_=std::move(material);if(open_){restyle();render();position_popup();}if(!animations()){if(closing_animation_)dismiss(true);else if(open_)animate(true);}}
     winrt::Windows::UI::Color wave_color()const{return cover_accent_.value_or(system_accent_);}
+    void timeline(const MediaTimeline& value) {
+        if(disposed_)return;
+        snapshot_.timeline=value;
+        if(open_ || showing_){render_progress();update_clock();}
+    }
     void update(MediaSnapshot snapshot,player_xaml::Media::ImageSource artwork,std::optional<winrt::Windows::UI::Color> accent={}) {
         if(disposed_)return;
         if(snapshot.media_revision!=snapshot_.media_revision){if(dragging_)interaction_cancelled_=true;dragging_=false;previewing_=false;if(commit_timer_)commit_timer_.Stop();}

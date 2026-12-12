@@ -1,6 +1,10 @@
 #include "behavior.hpp"
 #include "media_selection.hpp"
 #include "media_timeline.hpp"
+#include "media_observation.hpp"
+#include "panel_layout.hpp"
+#include "device_battery.hpp"
+#include "logitech_battery.hpp"
 #include <cassert>
 #include <iostream>
 #include <set>
@@ -61,6 +65,264 @@ static void scenarios(){
     assert(rule_for(L"code.exe=8;bad;game.exe=4",L"code.exe",minimal)==minimal);
     assert(rule_for(L"othercode.exe=2",L"code.exe",work)==work);
 }
+static void compact_layout(){
+    Behavior b;
+    assert(!minimal_clock(b) && !b.devices);
+    set_minimal_clock(b,true);assert(minimal_clock(b) && b.hide==stationary);
+    b.hide=separate;
+    assert(!minimal_clock(b));
+    b.clock=0;b.tray=contextual;assert(minimal_clock(b));
+    set_minimal_clock(b,false);assert(!minimal_clock(b) && b.tray==pinned);
+    set_minimal_clock(b,true);assert(minimal_clock(b) && b.tray==contextual);
+    b.devices=all_devices;b.profile=presentation;assert(!resolve(b,false).devices);
+    b.profile=gaming;assert(!minimal_clock(resolve(b,false)));
+    using namespace motion;
+    Behavior plain;
+    assert(clock_period(plain,140)==140 && clock_period(plain,0)==0);
+    auto group=plain;group.hide=together;group.duration=345;
+    assert(clock_period(group,140)==345 && clock_period(group,0)==0);
+    assert(interaction_changed(plain,group));
+    auto style=group;style.duration=123;style.left=25;style.shadow=55;style.glint=1;
+    assert(!interaction_changed(group,style));
+    style.clock=1;assert(interaction_changed(group,style));
+    const auto tray=clock_bounds({950,246},1200);
+    assert(tray.width==64 && tray.right()==1196 && tray.contains(1199,6) && !tray.contains(1000));
+    assert(clock_bounds({990,90},1024).right()==1024);
+    assert(player_target(64,true,true)==mini_width);
+    assert(player_target(126,true,true)==controls_width);
+    assert(player_target(290,true,false)==mini_width);
+    assert(player_target(290,true,true)==player_width);
+    const auto closed=player_reveal(mini_width,300),narrow=player_reveal(controls_width,165),open=player_reveal(player_width,350);
+    assert(closed.ring==1 && !closed.controls && !closed.caption);
+    assert(narrow.controls==1 && !narrow.ring && !narrow.caption);
+    assert(open.controls==1 && open.caption==1 && !open.ring);
+    for(double w=42;w<=272;w+=.25){
+        const auto a=player_reveal(w,300),b2=player_reveal(w+.25,300);
+        assert(a.controls<=b2.controls && a.ring>=b2.ring && a.caption<=b2.caption);
+        assert(a.controls>=a.caption && a.controls+a.ring<=1.);
+    }
+    using namespace std::chrono_literals;
+    const auto start=Clock::time_point{};
+    PlayerWidth width;
+    assert(width.update(42,300,180,true,start)==42);
+    assert(std::abs(width.update(272,300,180,true,start)-42)<.01);
+    const auto opening=width.update(272,300,180,true,start+40ms);
+    assert(opening>42 && opening<272 && width.pending(start+40ms));
+    assert(std::abs(width.update(42,300,180,true,start+40ms)-opening)<.01);
+    assert(width.update(42,300,180,true,start+1s)==42 && !width.pending(start+1s));
+    assert(width.update(272,300,0,false,start+1s)==272);
+    assert(width.update(126,126,180,true,start+1s)==126);
+    for(const auto ms:{0u,80u,180u,400u})for(const auto hz:{30,60,90,120,144,240}){
+        PlayerWidth current;
+        for(int frame=0;frame<hz*2;++frame){
+            const auto now=start+std::chrono::microseconds(1'000'000LL*frame/hz);
+            const auto room=frame<hz?300.:162.;
+            const bool expand=frame>=hz || (frame%8)<4;
+            const auto target=player_target(room,true,expand);
+            const auto value=current.update(target,room,ms,true,now);
+            assert(std::isfinite(value) && value>=mini_width && value<=room);
+            if(!ms)assert(value==target);
+        }
+        assert(current.update(126,162,ms,true,start+2s)==126);
+        assert(!current.pending(start+2s));
+    }
+}
+static void occupied_taskbar(){
+    using namespace motion;
+    const Bounds weather{0,156};
+    const auto centered=panel_slots(4,{600,480},1420,weather);
+    assert(centered.left.x>=weather.right()+12 && centered.left.width>=player_width);
+    assert(!centered.use_right(true));
+    const auto aligned=panel_slots(4,{0,820},1200,{});
+    assert(!aligned.left.width && aligned.use_right(true) && !aligned.use_right(false));
+    assert(aligned.right.x>=832 && aligned.right.right()<=1190);
+    for(const auto origin:{0.,4.,centered.left.x,aligned.right.x})for(bool native:{true,false}){
+        const auto bounds=player_hitbox({origin,mini_width},native);
+        const auto ring=origin-bounds.x+(mini_width-34)/2;
+        assert(ring>=0 && ring+34<=bounds.width);
+        assert(bounds.x+ring+17==origin+mini_width/2);
+        assert(bounds.x>=0 && bounds.width>=mini_width && bounds.width<=mini_width+16);
+    }
+    const auto batteries=after_player(aligned.right,aligned.right.x+player_width);
+    assert(batteries.x>aligned.right.x+player_width && batteries.right()==aligned.right.right());
+    const auto tight=panel_slots(8,{96,500},652,{});
+    assert(tight.left.width>=mini_width && tight.left.width<controls_width && !tight.use_right(true));
+    for(double start=-10;start<=920;start+=10)for(double x=0;x<1200;x+=13){
+        const Bounds widget{x,100};
+        const auto gaps=panel_slots(4,{start,280},1200,widget);
+        for(const auto slot:{gaps.left,gaps.right}){
+            assert(slot.width>=0);
+            if(slot.width<mini_width)continue;
+            assert(slot.x>=4 && slot.right()<=1190);
+            assert(slot.right()+12<=widget.x || slot.x>=widget.right()+12);
+            assert(slot.right()+12<=start || slot.x>=start+280+12);
+        }
+    }
+}
+static void device_levels(){
+    using namespace peripherals;
+    Inventory devices;
+    assert(select(devices,all_devices).empty());
+    auto& output=devices[L"A"];
+    output.output=true;output.level.percent=82;classify(output,L"Logitech headset");
+    auto& mouse=devices[L"B"];
+    mouse.level.percent=0;classify(mouse,L"HID\\VID_046D&PID_AAAA MX Master 3S");
+    auto& keyboard=devices[L"C"];
+    keyboard.level.percent=100;classify(keyboard,L"Logi MX Keys");
+    auto& disconnected=devices[L"D"];
+    disconnected.connected=false;disconnected.logitech=true;disconnected.level.percent=1;
+    auto& unknown=devices[L"E"];unknown.logitech=true;unknown.level.percent=255;
+    auto& unrelated=devices[L"F"];unrelated.level.percent=33;
+    assert(select(devices,no_devices).empty());
+    assert(select(devices,audio_device).size()==1);
+    const auto both=select(devices,all_devices);
+    assert(both.size()==3 && both.front().level.kind==Kind::headphones);
+    assert(both[1].level.kind==Kind::mouse && both[1].level.percent==0);
+    assert(both[2].level.kind==Kind::keyboard && both[2].level.percent==100);
+    output.logitech=false;
+    assert(select(devices,logitech_devices).size()==2);
+    Levels levels{};assert(fit(levels,500)==0);
+    levels[0]=output.level;levels[1]=mouse.level;
+    assert(fit(levels,-1)==0 && fit(levels,badge_width)==1 && fit(levels,500)==2);
+    Device logi,other;
+    classify(logi,L"VID&000101DA");
+    classify(other,L"VID&000100DA");
+    assert(logi.logitech && !other.logitech);
+}
+static void battery_reports(){
+    using namespace peripherals::logitech;
+    assert(receiver_slots(0xc548)==6 && receiver_slots(0xc539)==1 && !receiver_slots(0xffff));
+    bool unified=true,precise=true;
+    Byte charge=81;
+    const std::string name="MX Keys for Business";
+    const auto device=[&](Report message)->std::optional<Report>{
+        assert(message[0]==0x11 && message[1]==3 && (message[3]&15)==client);
+        const int function=message[3]>>4;
+        switch(message[2]){
+        case 0:
+            if(function==1)message[4]=2;
+            else{
+                assert(!function);
+                const int code=(message[4]<<8)|message[5];
+                assert(code==0x1004 || code==0x1000 || code==5);
+                message[4]=code==5?9:code==0x1000?4:unified?3:0;
+            }
+            break;
+        case 3:case 4:
+            assert(function<=1);
+            if((message[2]==3)==(function==0)){message[4]=100;message[5]=precise?2:1;}
+            else message[4]=charge;
+            break;
+        case 9:
+            if(function==2)message[4]=0;
+            else if(function==0)message[4]=static_cast<Byte>(name.size());
+            else{
+                const auto part=name.substr(message[4],16);
+                std::copy(part.begin(),part.end(),message.begin()+4);
+            }
+            break;
+        default:assert(false);
+        }
+        return message;
+    };
+    const auto keyboard=query(device,3,0x52);
+    assert(keyboard.percent==81 && keyboard.name==name && keyboard.kind==peripherals::Kind::keyboard);
+    unsigned calls=0;
+    const auto slow=[&](Report message)->std::optional<Report>{
+        if(++calls==2)return {}; // Timeout on the first GetFeature.
+        return device(message);
+    };
+    assert(query(slow,3,0x52).percent==-1 && calls==2);
+    calls=0;
+    const auto optional_name=[&](Report message)->std::optional<Report>{
+        if(++calls==5)return {};
+        return device(message);
+    };
+    assert(query(optional_name,3,0x52).percent==81 && calls==5);
+    charge=0;assert(query(device,3,1).percent==0);
+    unified=false;assert(query(device,3,1).percent==-1);
+    charge=78;assert(query(device,3,1).percent==78);
+    charge=255;assert(query(device,3,1).percent==-1);
+    charge=78;precise=false;assert(query(device,3,1).percent==-1);
+    unified=true;assert(query(device,3,1).percent==-1);
+    const auto wrong_slot=[](Report message){message[1]=4;return std::optional{message};};
+    assert(query(wrong_slot,3,1).percent==-1);
+    Report sent{0x11,3,9,0x1c},error{0x11,3,0xff,9,0x1c};
+    assert(rejected(error,sent) && !matches(error,sent));
+    error[1]=4;assert(!rejected(error,sent));
+}
+static void browser_playback(){
+    struct Controls {
+        bool play,pause,toggle;
+        explicit operator bool()const{return true;}
+        bool IsPlayEnabled()const{return play;}
+        bool IsPauseEnabled()const{return pause;}
+        bool IsPlayPauseToggleEnabled()const{return toggle;}
+    };
+    using C=PlaybackCommand;
+    for(bool playing:{true,false}){
+        assert(playback_command(Controls{false,false,true},playing)==C::toggle);
+        assert(playback_command(Controls{false,false,false},playing)==C::none);
+        assert(playback_command(Controls{true,true,true},playing)==(playing?C::pause:C::play));
+        assert(playback_command(Controls{!playing,playing,false},playing)==(playing?C::pause:C::play));
+        assert(playback_command(Controls{playing,!playing,false},playing)==C::none);
+    }
+    struct Partial:Controls {
+        bool IsPreviousEnabled()const{throw 1;}
+        bool IsNextEnabled()const{return true;}
+        bool IsPlaybackPositionEnabled()const{return false;}
+        bool IsPauseEnabled()const{throw 1;}
+    };
+    struct Info {
+        Partial Controls()const{return {{false,false,true}};}
+        struct Rate {
+            explicit operator bool()const{return true;}
+            double Value()const{return 1.5;}
+        };
+        Rate PlaybackRate()const{return {};}
+    };
+    unsigned failures=0;
+    const auto partial=playback_options(Info{},true,[&](MediaReadFailure reason){
+        assert(reason==MediaReadFailure::exception);++failures;
+    });
+    assert(!partial.previous && partial.next && partial.toggle && !partial.can_seek);
+    assert(partial.rate==1.5 && failures==1);
+    assert(chrome_session(L"Chrome.Default") && chrome_session(L"C:\\Chrome\\CHROME.EXE"));
+    assert(!chrome_session(L"ChromeHelper.exe") && !chrome_session(L"notchrome.exe"));
+    assert(browser_bridge(L"Stillbar.Chrome.Media") && browser_bridge(L"Stillbar.BrowserHost.exe"));
+    PlaybackHistory history;
+    MediaTimeline t;
+    using S=PlaybackState;using R=MediaHideReason;
+    assert(history.reason(S::paused,t,true,L"chrome.exe")==R::waiting_for_playback);
+    history.observe(S::playing);
+    assert(history.reason(S::paused,t,true,L"chrome.exe")==R::none);
+    assert(history.reason(S::paused,t,true,L"Stillbar.Chrome.Media")==R::none);
+    assert(history.reason(S::paused,t,true,L"Player.exe")==R::empty_timeline);
+    assert(history.reason(S::stopped,t,true,L"chrome.exe")==R::stopped);
+    t.end=t.position=1000;
+    assert(history.reason(S::paused,t,true,L"chrome.exe")==R::ended);
+    assert(!t.seek(.5));
+    t.can_seek=true;
+    assert(!t.seekable()); // Explicit 0..0 on an ordinary player or bridge.
+    t.allow_empty_bounds=true;
+    assert(t.seek(.5)==500);
+    assert(t.ratio(t.seek_start())==0 && t.ratio(t.seek_end())==1);
+    t.start=100;
+    assert(t.seek(.5)==550 && t.seek_start()==100 && t.seek_end()==1000);
+    t.start=0;
+    t.minimum=200;t.maximum=800;
+    assert(t.seek(-.2)==200 && t.seek(1.1)==800 && !t.seek(std::nan("")));
+    t.minimum=900;assert(!t.seek(.5));
+
+    MediaVisibility visible;using namespace std::chrono_literals;
+    const auto start=MediaTimeline::Clock::time_point{};
+    visible.update(R::none,start);visible.begin_transition(start);
+    visible.update(R::session_lost,start+20ms);
+    assert(visible.pending() && visible.remaining(start+200ms)==1300ms);
+    visible.update(R::none,start+1499ms);assert(visible.visible() && !visible.pending());
+    visible.update(R::closed,start+3s);visible.update(R::closed,start+3750ms);
+    assert(!visible.visible() && !visible.pending());
+}
 static void media(){
     const auto words=parse_lyrics(L"[ar:Band]\n[03:05.33]Three\r\n[00:03.2][01:02.045]One\n[0:01]Start\n[00:92]Bad");
     assert(words.size()==4 && words[0].ms==1000 && words[1].ms==3200 && words[2].ms==62045);
@@ -71,5 +333,14 @@ static void media(){
     std::array<MediaCandidate,2> sources{{{8,true,true},{9,true,true}}};
     assert(choose_media_source(sources,0,9,8).active==9);
     assert(choose_media_source(sources,8,9,9).active==8);
+    std::array<MediaCandidate,3> tabs{{{1,true,false,true},{2,true,false,true},{3,true,false,false}}};
+    assert(choose_media_source(tabs,0,2,1).active==2);
+    assert(choose_media_source(tabs,0,3,2).active==2);
+    assert(choose_media_source(tabs,3,2,1).active==3);
+    tabs[2].playing=false;
+    assert(choose_media_source(tabs,3,2,1).active==2);
+    tabs[1].playing=tabs[0].playing=false;
+    tabs[0].resumable=true;
+    assert(choose_media_source(tabs,0,3,2).active==1);
 }
-int main(){controls();visibility();scenarios();media();std::cout<<"Stillbar behavior tests passed\n";}
+int main(){controls();visibility();scenarios();compact_layout();occupied_taskbar();device_levels();battery_reports();media();browser_playback();std::cout<<"Stillbar behavior tests passed\n";}

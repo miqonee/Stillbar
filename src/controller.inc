@@ -1,6 +1,7 @@
     islands::EdgeMode edge_mode;
     islands::EdgeIndicators indicators;
     islands::SystemEvents events;
+    islands::peripherals::Monitor device_monitor;
     islands::Lyrics lyrics;
     HPOWERNOTIFY brightness_event=nullptr;
     UINT shell_message=0;
@@ -54,7 +55,7 @@
         }
     }
     void choose_profile(unsigned index){
-        settings.behavior.profile=index;load_options();settings_changed();
+        settings.behavior.profile=index;load_options();layout();settings_changed();
     }
     void request_color(){
         if(wallpaper_request.valid() || wallpaper_rgb || settings.behavior.theme!=islands::wallpaper)return;
@@ -113,7 +114,16 @@
                 if(SUCCEEDED(result)){session.reset();enable_now();}
             }
         }
-        if(!session || session->phase()!=islands::Phase::active)return;
+        const bool active=session && session->phase()==islands::Phase::active;
+        const bool previewing=page==0 && IsWindowVisible(window) && !IsIconic(window);
+        if(now>=preview_next_minute && IsWindowVisible(demo) && !IsIconic(window))
+            InvalidateRect(demo,nullptr,FALSE);
+        if(device_monitor.update(active || previewing?settings.behavior.devices:0,now)){
+            events.live.batteries=device_monitor.levels;
+            SetWindowTextW(battery_status,device_monitor.description.c_str());
+            InvalidateRect(demo,nullptr,FALSE);
+        }
+        if(!active)return;
         auto* shared=session->shared();if(!shared)return;
         if(now-last_policy>400){
             last_policy=now;sync_edge();
@@ -123,7 +133,12 @@
         const auto& b=settings.behavior;
         const auto delta=InterlockedExchange(&shared->wheel_delta,0);
         const bool quiet=active_profile==islands::gaming || active_profile==islands::presentation;
-        if((b.alerts && !quiet) || b.wheel || b.hide==islands::separate)events.sample(b.wheel?delta:0,b.alerts && !quiet);
+        const bool watch_output=(b.devices&islands::audio_device)!=0;
+        const bool output_known=events.last_device!=0;
+        const auto previous_output=events.output_id;
+        if((b.alerts && !quiet) || delta || b.hide==islands::separate || watch_output)
+            events.sample(b.wheel?delta:0,b.alerts && !quiet,b.hide==islands::separate);
+        if(watch_output && output_known && previous_output!=events.output_id)device_monitor.invalidate(true);
         if(quiet)events.live.until=0;
         if(InterlockedExchange(&shared->pause_completed,0)){
             sleep_index=0;SendMessageW(GetDlgItem(body,sleep_action),CB_SETCURSEL,0,0);events.notify(L"Таймер сна завершён");

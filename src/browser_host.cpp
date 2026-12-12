@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "browser_target.hpp"
 #include <shobjidl.h>
 #include <wincrypt.h>
 #include <SystemMediaTransportControlsInterop.h>
@@ -60,10 +61,11 @@ bool is_boolean(const json::JsonObject& value,const wchar_t* name) {return value
 struct Source {
     HWND window=nullptr;media::SystemMediaTransportControls controls{nullptr};
     winrt::event_token button{},seek{};
-    std::wstring artwork,title_key;
+    std::wstring artwork,title_key,last_title,last_artist;
+    bool initialized=false;
     ~Source(){close();}
     void close() noexcept {
-        try{if(controls){controls.ButtonPressed(button);controls.PlaybackPositionChangeRequested(seek);controls.IsEnabled(false);controls.DisplayUpdater().ClearAll();controls=nullptr;}}catch(...){}
+        try{if(controls){controls.ButtonPressed(button);if(seek.value)controls.PlaybackPositionChangeRequested(seek);controls.IsEnabled(false);controls.DisplayUpdater().ClearAll();controls=nullptr;}}catch(...){}
         if(window){DestroyWindow(window);window=nullptr;}
     }
     void open(const std::wstring& id) {
@@ -80,7 +82,6 @@ struct Source {
             case media::SystemMediaTransportControlsButton::Next:command(id,L"nexttrack");break;
             default:break;}
         });
-        seek=controls.PlaybackPositionChangeRequested([id](auto&&,const media::PlaybackPositionChangeRequestedEventArgs& args){command(id,L"seekto",args.RequestedPlaybackPosition().count()/10000000.0);});
     }
     void set_artwork(const std::wstring& encoded) {
         if(artwork==encoded)return;
@@ -99,31 +100,55 @@ struct Source {
         const auto title=value.GetNamedString(L"title"),artist=value.GetNamedString(L"artist"),image=value.GetNamedString(L"artworkData",L"");
         const double position=value.GetNamedNumber(L"position"),duration=value.GetNamedNumber(L"duration");
         if(title.size()>1024 || artist.size()>1024 || image.size()>350000 || !std::isfinite(position) || !std::isfinite(duration) || position<0 || duration<0 || position>86400000 || duration>86400000 || !is_boolean(value,L"playing") || !is_boolean(value,L"seek") || !is_boolean(value,L"previous") || !is_boolean(value,L"next"))throw winrt::hresult_invalid_argument();
-        title_key=std::wstring(title).substr(0,255);
         const bool playing=value.GetNamedBoolean(L"playing");controls.IsPlayEnabled(!playing);controls.IsPauseEnabled(playing);
         controls.IsPreviousEnabled(value.GetNamedBoolean(L"previous"));controls.IsNextEnabled(value.GetNamedBoolean(L"next"));
-        media::SystemMediaTransportControlsTimelineProperties timeline;timeline.StartTime(std::chrono::seconds(0));timeline.EndTime(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(duration)));
-        timeline.MinSeekTime(std::chrono::seconds(0));timeline.MaxSeekTime(value.GetNamedBoolean(L"seek")?timeline.EndTime():std::chrono::seconds(0));timeline.Position(std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(position)));controls.UpdateTimelineProperties(timeline);
-        const auto updater=controls.DisplayUpdater();updater.Type(media::MediaPlaybackType::Music);updater.MusicProperties().Title(title);updater.MusicProperties().Artist(artist);
-        const bool image_changed=artwork!=image;HRESULT image_result=S_OK;
-        try{set_artwork(std::wstring(image));}catch(const winrt::hresult_error& error){image_result=error.code();artwork.clear();updater.Thumbnail(nullptr);}
-        updater.Update();
-        if(image_changed && !image.empty())artwork_status(id,value.GetNamedNumber(L"artworkRevision",0),image_result);
+        // A live stream has no finite position range. Timeline failure must
+        // not prevent publishing metadata or play/pause controls.
+        try{
+            const auto rate=value.GetNamedNumber(L"rate",1.);
+            if(std::isfinite(rate) && rate>0 && rate<=16)controls.PlaybackRate(rate);
+        }catch(const winrt::hresult_error&){}
+        try{
+            const bool seekable=value.GetNamedBoolean(L"seek") && duration>0;
+            if(seekable && !seek.value)
+                seek=controls.PlaybackPositionChangeRequested([id](auto&&,const media::PlaybackPositionChangeRequestedEventArgs& args){
+                    command(id,L"seekto",args.RequestedPlaybackPosition().count()/10000000.0);
+                });
+            else if(!seekable && seek.value){controls.PlaybackPositionChangeRequested(seek);seek={};}
+            using Span=winrt::Windows::Foundation::TimeSpan;
+            const auto ticks=[](double seconds){return std::chrono::duration_cast<Span>(std::chrono::duration<double>(seconds));};
+            media::SystemMediaTransportControlsTimelineProperties timeline;
+            timeline.StartTime(Span{});timeline.EndTime(ticks(duration));
+            timeline.MinSeekTime(Span{});timeline.MaxSeekTime(seekable?timeline.EndTime():Span{});
+            timeline.Position(ticks(std::min(position,duration)));controls.UpdateTimelineProperties(timeline);
+        }catch(const winrt::hresult_error&){}
+        const bool image_changed=artwork!=image;
+        if(!initialized || last_title!=title || last_artist!=artist || image_changed){
+            const auto updater=controls.DisplayUpdater();updater.Type(media::MediaPlaybackType::Music);
+            updater.MusicProperties().Title(title);updater.MusicProperties().Artist(artist);
+            HRESULT image_result=S_OK;
+            try{set_artwork(std::wstring(image));}catch(const winrt::hresult_error& error){image_result=error.code();artwork.clear();updater.Thumbnail(nullptr);}
+            updater.Update();
+            initialized=true;last_title=title;last_artist=artist;title_key=last_title.substr(0,255);
+            if(image_changed && !image.empty())artwork_status(id,value.GetNamedNumber(L"artworkRevision",0),image_result);
+        }
         controls.PlaybackStatus(playing?media::MediaPlaybackStatus::Playing:media::MediaPlaybackStatus::Paused);
     }
 };
 struct Host {
+    const islands::browser::Target& browser;
+    explicit Host(const islands::browser::Target& target):browser(target){}
     std::map<std::wstring,std::unique_ptr<Source>> sources;
     bool hello=false;HANDLE connected=nullptr;
-    HANDLE page_opened=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Stillbar.Yandex.ExtensionsOpened.v1");
-    HANDLE page_failed=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Stillbar.Yandex.ExtensionsFailed.v1");
+    HANDLE page_opened=CreateEventW(nullptr,TRUE,FALSE,browser.opened);
+    HANDLE page_failed=CreateEventW(nullptr,TRUE,FALSE,browser.failed);
     ~Host(){if(connected)CloseHandle(connected);if(page_opened)CloseHandle(page_opened);if(page_failed)CloseHandle(page_failed);}
     void receive(const std::string& text) {
         try{
             const auto value=json::JsonObject::Parse(winrt::to_hstring(text));const auto type=value.GetNamedString(L"type");
             if(type==L"hello"){
                 if(value.GetNamedNumber(L"version")!=1)return;hello=true;
-                if(!connected)connected=CreateEventW(nullptr,TRUE,TRUE,L"Local\\Stillbar.Yandex.Connected.v1");
+                if(!connected)connected=CreateEventW(nullptr,TRUE,TRUE,browser.connected);
                 json::JsonObject reply;reply.SetNamedValue(L"type",json::JsonValue::CreateStringValue(L"hello"));reply.SetNamedValue(L"version",json::JsonValue::CreateNumberValue(1));send(reply);return;
             }
             if(!hello)return;
@@ -160,11 +185,14 @@ LRESULT CALLBACK host_window(HWND window,UINT message,WPARAM wparam,LPARAM lpara
 }
 int main() {
     _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);SetCurrentProcessExplicitAppUserModelID(L"Stillbar.Yandex.Media");
-    Host host;WNDCLASSW type{};type.lpfnWndProc=host_window;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=L"Stillbar.BrowserHost";RegisterClassW(&type);
+    wchar_t path[32768]{};GetModuleFileNameW(nullptr,path,ARRAYSIZE(path));
+    const auto& target=islands::application_is(islands::application_name(path),islands::browser::chrome.host)?
+        islands::browser::chrome:islands::browser::yandex;
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);SetCurrentProcessExplicitAppUserModelID(target.app_id);
+    Host host{target};WNDCLASSW type{};type.lpfnWndProc=host_window;type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=target.window_class;RegisterClassW(&type);
     const auto window=CreateWindowW(type.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,type.hInstance,&host);if(!window)return 1;
-    const auto disable=CreateEventW(nullptr,TRUE,FALSE,L"Local\\Stillbar.Yandex.Disable.v1");
-    const auto open_extensions=CreateEventW(nullptr,FALSE,FALSE,L"Local\\Stillbar.Yandex.OpenExtensions.v1");
+    const auto disable=CreateEventW(nullptr,TRUE,FALSE,target.disable);
+    const auto open_extensions=CreateEventW(nullptr,FALSE,FALSE,target.open);
     const auto done=CreateEventW(nullptr,TRUE,FALSE,nullptr);if(!disable || !done || !open_extensions)return 1;
     std::thread input([window]{
         for(;;){std::uint32_t length=0;if(std::fread(&length,1,sizeof(length),stdin)!=sizeof(length) || !length || length>max_message)break;

@@ -1,3 +1,7 @@
+; Match the x64 payload on NSIS installations with native x64 stubs.
+!if /FileExists "${NSISDIR}\Stubs\lzma_solid-amd64-unicode"
+    Target amd64-unicode
+!endif
 Unicode true
 ManifestSupportedOS all
 RequestExecutionLevel user
@@ -238,7 +242,7 @@ Section "Stillbar"
     ${If} $Portable == 0
         !insertmacro Install "Uninstall.exe"
     ${EndIf}
-    StrCpy $ErrorText "Не удалось подготовить подключение Яндекс Браузера."
+    StrCpy $ErrorText "Не удалось подготовить подключение браузера."
     StrCpy $0 0
     ClearErrors
     ${If} $Updating != ""

@@ -2,6 +2,7 @@
 #include "audio_meter.hpp"
 #include "config.hpp"
 #include "desktop.hpp"
+#include "browser_target.hpp"
 #include <propkey.h>
 #include <appmodel.h>
 #include <wincodec.h>
@@ -64,18 +65,20 @@ struct SystemEvents {
     void notify(const std::wstring& message,LONG level=-1){
         wcsncpy_s(live.alert,message.c_str(),_TRUNCATE);live.level=level;live.until=GetTickCount64()+1900;
     }
-    void refresh(EDataFlow flow,ComPtr<IAudioEndpointVolume>& endpoint,std::wstring& id){
+    void refresh(EDataFlow flow,ComPtr<IAudioEndpointVolume>& endpoint,std::wstring& id,
+                 bool read_volume,bool alerts){
         ComPtr<IMMDevice> device;
-        if(!devices || FAILED(devices->GetDefaultAudioEndpoint(flow,eMultimedia,&device))){endpoint.Reset();return;}
+        if(!devices || FAILED(devices->GetDefaultAudioEndpoint(flow,eMultimedia,&device))){endpoint.Reset();id.clear();return;}
         LPWSTR name=nullptr;if(FAILED(device->GetId(&name)))return;
         std::wstring current=name;CoTaskMemFree(name);
-        if(current==id && endpoint)return;
+        if(current==id && (endpoint || !read_volume))return;
         const bool changed=!id.empty() && id!=current;
         endpoint.Reset();id=current;
+        if(!read_volume)return;
         if(FAILED(device->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_INPROC_SERVER,nullptr,reinterpret_cast<void**>(endpoint.GetAddressOf()))))return;
         if(flow!=eRender)return;
         volume=-1;
-        if(!changed)return;
+        if(!changed || !alerts)return;
         ComPtr<IPropertyStore> store;
         if(FAILED(device->OpenPropertyStore(STGM_READ,&store)))return;
         constexpr PROPERTYKEY friendly{{0xa45c254e,0xdf1c,0x4efd,{0x80,0x20,0x67,0xd1,0x46,0xa8,0x50,0xe0}},14};
@@ -87,14 +90,16 @@ struct SystemEvents {
         if(SUCCEEDED(store->GetValue(life,&prop)) && prop.vt==VT_UI1 && prop.bVal<=100)percent=prop.bVal;
         PropVariantClear(&prop);notify(title,percent);
     }
-    void sample(LONG delta,bool alerts){
+    void sample(LONG delta,bool alerts,bool show_mute){
         const auto now=GetTickCount64();
+        const bool read_volume=alerts || show_mute || delta;
         if(now-last_device>=1250 || !last_device || delta){
             last_device=now;
             if(!devices)CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&devices));
-            refresh(eRender,sound,output_id);
-            if(alerts)refresh(eCapture,mic,input_id);
+            refresh(eRender,sound,output_id,read_volume,alerts);
+            if(alerts)refresh(eCapture,mic,input_id,true,true);
         }
+        if(!read_volume)return;
         float value=0;BOOL mute=FALSE;
         if(sound && SUCCEEDED(sound->GetMasterVolumeLevelScalar(&value)) && SUCCEEDED(sound->GetMute(&mute))){
             remaining+=std::clamp<LONG>(delta,-12000,12000);
@@ -104,7 +109,7 @@ struct SystemEvents {
                 if(SUCCEEDED(sound->SetMasterVolumeLevelScalar(changed,nullptr)))value=changed;
             }
             const int percent=static_cast<int>(std::lround(100.f*value));
-            if(steps || (volume>=0 && (volume!=percent || mute!=live.muted)))notify(mute?L"Звук выключен":L"Громкость",percent);
+            if(steps || (alerts && volume>=0 && (volume!=percent || mute!=live.muted)))notify(mute?L"Звук выключен":L"Громкость",percent);
             volume=percent;live.muted=mute;
         }
         if(!alerts)return;
@@ -128,16 +133,16 @@ struct SystemEvents {
 
 inline bool open_playing_window(const wchar_t* app,const wchar_t* title){
     if(!*app)return false;
-    if(!_wcsicmp(app,L"Stillbar.Yandex.Media") || !_wcsicmp(std::filesystem::path(app).filename().c_str(),L"Stillbar.BrowserHost.exe")){
+    if(const auto browser=browser_bridge(app)){
         COPYDATASTRUCT info{0x53424D31,static_cast<DWORD>((wcslen(title)+1)*sizeof(wchar_t)),const_cast<wchar_t*>(title)};
-        for(HWND host=nullptr;(host=FindWindowExW(HWND_MESSAGE,host,L"Stillbar.BrowserHost",nullptr));){
+        for(HWND host=nullptr;(host=FindWindowExW(HWND_MESSAGE,host,browser->window_class,nullptr));){
             DWORD_PTR opened=0;
             if(SendMessageTimeoutW(host,WM_COPYDATA,0,reinterpret_cast<LPARAM>(&info),SMTO_ABORTIFHUNG,300,&opened) && opened)return true;
         }
         return false;
     }
     struct Search{std::wstring file,id;HWND found;};
-    Search search{std::filesystem::path(app).filename().wstring(),app,nullptr};
+    Search search{chrome_session(app)?L"chrome.exe":std::filesystem::path(app).filename().wstring(),app,nullptr};
     EnumWindows([](HWND w,LPARAM arg)->BOOL{
         auto& query=*reinterpret_cast<Search*>(arg);
         if(!IsWindowVisible(w) || GetWindow(w,GW_OWNER))return TRUE;

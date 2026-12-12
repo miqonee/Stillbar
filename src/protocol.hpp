@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "behavior.hpp"
+#include "device_battery.hpp"
 #include <cstdint>
 #include <string>
 #include <algorithm>
@@ -8,11 +9,11 @@
 
 namespace islands {
 inline constexpr std::uint32_t protocol_magic = 0x54424953;
-inline constexpr std::uint32_t protocol_version = 12;
+inline constexpr std::uint32_t protocol_version = 13;
 inline constexpr CLSID provider_id{0xa8a50f94, 0x9f11, 0x4f91, {0x97, 0x42, 0x62, 0xe7, 0xae, 0xc4, 0x81, 0xbd}};
 enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media, sleep_timer };
 enum class Phase : LONG { waiting, attached, probing, verified, active, disabled, failed };
-enum class AppearanceMode : std::uint32_t { player_only, islands };
+enum class AppearanceMode : std::uint32_t { player_only, islands, windows };
 
 struct MonitorRule {wchar_t device[32]{}; Number profile=0;};
 struct Settings {
@@ -48,7 +49,7 @@ inline Settings normalize(Settings value) {
     const auto limit=[](double number,double low,double high,double fallback){return std::isfinite(number)?std::clamp(number,low,high):fallback;};
     value.radius=limit(value.radius,0,24,12);value.inset=limit(value.inset,0,16,4);value.opacity=limit(value.opacity,0,1,.9);
     value.animation_ms=std::min(value.animation_ms,400u);value.advanced=value.advanced?1:0;
-    if(value.mode!=AppearanceMode::islands)value.mode=AppearanceMode::player_only;
+    if(value.mode!=AppearanceMode::islands && value.mode!=AppearanceMode::windows)value.mode=AppearanceMode::player_only;
     value.compact_background=value.compact_background?1:0;
     value.player_outline=value.player_outline?1:0;
     value.popup_blur=std::min(value.popup_blur,48u);
@@ -65,6 +66,7 @@ struct LiveState {
     wchar_t alert[128]{}, lyric[224]{}, next_lyric[224]{};
     std::uint64_t until=0, attention_until=0;
     LONG level=-1, muted=0;
+    peripherals::Levels batteries{};
 };
 struct SharedState {
     std::uint32_t magic = protocol_magic;

@@ -1,20 +1,46 @@
     std::array<RECT,3> preview_bounds{};
-    ULONGLONG demo_start=0;
+    ULONGLONG demo_start=0,preview_next_minute=0;
+    bool preview_hover=false;
+    islands::Gate preview_gate{false};
+    islands::motion::Spring preview_reveal;
     static constexpr UINT preview_timer=7;
     void animate_preview(){
-        demo_start=GetTickCount64();SetTimer(window,preview_timer,24,nullptr);
+        demo_start=GetTickCount64();SetTimer(window,preview_timer,16,nullptr);
+    }
+    double preview_clock(const islands::Behavior& b,unsigned duration){
+        const auto tick=GetTickCount64();
+        const auto now=islands::motion::Clock::now();
+        const bool clock_only=islands::minimal_clock(b);
+        const bool open=preview_gate.update(!clock_only || preview_hover || demo_start,!clock_only || demo_start,tick,b);
+        const double target=open?1.:0.;
+        const double period=duration/1000.;
+        if(!duration || !preview_reveal.initialized() || !clock_only)
+            preview_reveal.reset(target,target,0,period,now);
+        else if(preview_reveal.target()!=target)preview_reveal.retarget(target,period,now);
+        const auto reveal=std::clamp(preview_reveal.at(now).position,0.,1.);
+        if(preview_gate.waiting || (duration && reveal!=target))SetTimer(window,preview_timer,16,nullptr);
+        else if(!demo_start)KillTimer(window,preview_timer);
+        return reveal;
     }
     void draw_preview(const DRAWITEMSTRUCT& draw){
         using namespace islands::modern;
-        auto current=islands::appearance(settings,nullptr);const auto& b=current.behavior;
+        auto raw=settings;raw.on_battery=battery;raw.night=night;
+        auto current=islands::appearance(raw,nullptr);const auto& b=current.behavior;
+        const bool floating=current.mode==islands::AppearanceMode::islands;
+        const bool compact_clock=islands::minimal_clock(b);
         const long width=draw.rcItem.right,height=draw.rcItem.bottom;
         const auto dc=CreateCompatibleDC(draw.hDC);const auto bitmap=CreateCompatibleBitmap(draw.hDC,width,height);
         const auto old_bitmap=SelectObject(dc,bitmap);
         const auto base=b.theme==islands::wallpaper && wallpaper_rgb?wallpaper_rgb:palette.dark?RGB(35,47,68):RGB(195,218,247);
-        const bool dark=b.theme==islands::dark_glass || (b.theme==islands::scheduled?night!=0:palette.dark);
+        const bool dark=floating?(b.theme==islands::dark_glass || (b.theme==islands::scheduled?night!=0:palette.dark)):palette.dark;
         const auto ink=dark?RGB(245,245,248):RGB(26,29,38);
         const auto style=dark?RGB(31,32,39):RGB(250,251,254);
         fill(dc,draw.rcItem,palette.card);rounded(dc,draw.rcItem,px(9),base,base);
+        const auto bar=blend(base,style,88);
+        if(!floating){
+            const int pad=current.compact_background?px(12):px(7);
+            fill(dc,{0,pad,width,height-pad},bar);
+        }
         const long block=width/4,room=width/8;
         const long middle=(width-block)/2+static_cast<long>((static_cast<int>(b.center)-50)*room/60);
         const long left=px(6)+(middle-block-px(9))*b.left/100;
@@ -22,30 +48,37 @@
         const long positions[]{left,middle,right};
         const auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
         double fade=0;
+        BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
         if(demo_start){
-            BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
             const double interval=animate && current.animation_ms?std::max(1u,b.duration):1.;
             const double elapsed=static_cast<double>(GetTickCount64()-demo_start);
             fade=std::clamp(std::min(elapsed/interval,(2*interval+1050-elapsed)/interval),0.,1.);
             fade=fade*fade*(3-2*fade);
-            if(elapsed>2*interval+1050){demo_start=0;KillTimer(window,preview_timer);}
+            if(elapsed>2*interval+1050)demo_start=0;
         }
+        const auto reveal=preview_clock(b,animate?islands::motion::clock_period(b,current.animation_ms):0);
+        SYSTEMTIME time{};GetLocalTime(&time);
+        preview_next_minute=GetTickCount64()+(60-time.wSecond)*1000-time.wMilliseconds;
         const auto badge=[&](int x,int y,int size,COLORREF color){
             rounded(dc,{x-size,y-size,x+size,y+size},px(4),color,color);
         };
         for(unsigned i=0;i<3;++i){
-            auto& r=preview_bounds[i];r={positions[i],px(12),positions[i]+block,px(50)};
+            auto& r=preview_bounds[i];r={positions[i],height/2-px(19),positions[i]+block,height/2+px(19)};
+            if(!i && current.mode==islands::AppearanceMode::windows)continue;
+            const bool folded=i==2 && compact_clock;
             const islands::Number rule[]{b.player,b.apps,b.tray};
-            const bool hide=b.hide!=islands::stationary && (b.hide!=islands::separate || rule[i]!=islands::pinned);
-            const double hidden=hide?fade:0;
-            const int cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+            const bool hide=!folded && b.hide!=islands::stationary && (b.hide!=islands::separate || rule[i]!=islands::pinned);
+            const double hidden=hide?(b.hide==islands::together && compact_clock?1-reveal:fade):0.;
+            const int cx=(r.left+r.right)/2;
             const double opacity=current.advanced?current.opacities[i]:current.opacity;
             const auto color=blend(base,style,static_cast<int>(100*opacity*(1-hidden)));
             const int radius=px(static_cast<int>(current.advanced?current.radii[i]:current.radius));
             RECT pill=r;
+            if(folded)pill.left+=std::lround(std::max(0L,block-px(58))*(1-reveal));
+            if(!i && b.mini){pill.left=cx-px(21);pill.right=cx+px(21);}
             if(b.motion==1)InflateRect(&pill,-static_cast<int>(block*hidden*.36),-static_cast<int>(px(17)*hidden));
             if(b.motion!=2)OffsetRect(&pill,0,static_cast<int>(px(29)*hidden));
-            if(hidden<1){
+            if(floating && hidden<1){
                 if(b.shadow){auto shadow=pill;OffsetRect(&shadow,0,px(2));rounded(dc,shadow,radius,blend(base,0,b.shadow/2),base);}
                 rounded(dc,pill,radius,color,drag_index==static_cast<int>(i)?palette.accent:color);
             }
@@ -77,20 +110,80 @@
                         if(k==3)fill(dc,{x-1,y-px(4),x+1,y+px(4)},RGB(255,255,255));
                     }
                 }else{
-                    auto label=pill;label.left+=px(19);DrawTextW(dc,L"18:42",-1,&label,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
-                    for(int j=0;j<3;++j){int x=cx-px(31)+px(4*j);fill(dc,{x,y+px(1-j*3),x+px(2),y+px(5)},ink);}
+                    auto label=pill;label.left=label.right-px(58);
+                    wchar_t clock[16]{},date[16]{};
+                    swprintf_s(clock,L"%02u:%02u",static_cast<unsigned>(time.wHour),static_cast<unsigned>(time.wMinute));
+                    swprintf_s(date,L"%02u.%02u",static_cast<unsigned>(time.wDay),static_cast<unsigned>(time.wMonth));
+                    const auto shift=std::lround(px(8)*reveal);
+                    OffsetRect(&label,0,-shift);
+                    DrawTextW(dc,clock,-1,&label,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+                    const auto alpha=static_cast<int>(std::lround(100*reveal));
+                    const auto details=blend(floating?color:bar,ink,alpha);
+                    SetTextColor(dc,details);
+                    OffsetRect(&label,0,px(16));
+                    if(alpha){
+                        const auto saved=SaveDC(dc);
+                        IntersectClipRect(dc,pill.left,pill.top,pill.right,pill.bottom);
+                        DrawTextW(dc,date,-1,&label,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+                        RestoreDC(dc,saved);
+                    }
+                    const auto icon_space=label.left-r.left;
+                    const int icons=std::clamp<int>(icon_space/px(23),0,3);
+                    const int start=r.left+(icon_space-(icons-1)*px(22))/2+std::lround(px(10)*(1-reveal));
+                    const auto clip=SaveDC(dc);
+                    IntersectClipRect(dc,pill.left+px(2),pill.top,label.left,pill.bottom);
+                    if(icons){
+                        for(int j=0;j<3;++j){
+                            const auto x=start+px(4*j-5);
+                            fill(dc,{x,y+px(1-j*3),x+px(2),y+px(5)},details);
+                        }
+                    }
+                    if(icons>=2){
+                        const int x=start+px(22);
+                        fill(dc,{x-px(6),y-px(2),x-px(2),y+px(2)},details);
+                        for(int j=0;j<4;++j){
+                            fill(dc,{x+px(j-3),y-px(2+j),x+px(j-2),y+px(2+j)},details);
+                        }
+                        fill(dc,{x+px(3),y-px(2),x+px(4),y+px(2)},details);
+                    }
+                    if(icons>=3){
+                        const int x=start+px(44);
+                        stroke(dc,{x-px(7),y-px(4),x+px(6),y+px(4)},px(2),details,px(1));
+                        fill(dc,{x-px(5),y-px(2),x+px(2),y+px(2)},details);
+                        fill(dc,{x+px(6),y-px(2),x+px(7),y+px(2)},details);
+                    }
+                    RestoreDC(dc,clip);
+                    SetTextColor(dc,ink);
                 }
             }
-            if(!hide || !b.thickness || !b.alpha || (b.hide!=islands::separate && i!=1))continue;
+            if(!hide || hidden<.1 || !b.thickness || !b.alpha || (b.hide!=islands::separate && i!=1))continue;
             const int mid=b.hide==islands::separate?cx:width/2;
             const int half=std::min<int>(b.hide==islands::separate?block/2:width/2,px(b.length)/2);
-            const RECT handle{mid-half,cy+px(26),mid+half,cy+px(26+b.thickness)};
+            const RECT handle{mid-half,height-px(4+b.thickness),mid+half,height-px(4)};
             const auto line=blend(base,islands::strip_color(b.color,dark),b.alpha);
             rounded(dc,handle,px(b.thickness),line,line);
             if((!i || b.hide!=islands::separate) && b.progress){
                 auto part=handle;part.right=mid;rounded(dc,part,px(b.thickness),palette.accent,palette.accent);
             }
         }
+        if(b.devices && fade<.35){
+            const auto& levels=device_monitor.levels;
+            const auto end=preview_bounds[2].left-px(4);
+            const auto gap=end-preview_bounds[1].right-px(4);
+            const auto count=islands::peripherals::fit(levels,static_cast<double>(gap)*96/dpi);
+            for(std::size_t i=0;i<count;++i){
+                const auto x=end-px(62)*static_cast<int>(count-i);
+                RECT rect{x,height/2-px(13),x+px(59),height/2+px(13)};
+                if(floating)rounded(dc,rect,px(12),bar,bar);
+                auto icon_rect=rect;icon_rect.right=x+px(24);
+                SelectObject(dc,symbols);
+                DrawTextW(dc,islands::peripherals::glyph(levels[i].kind),-1,&icon_rect,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+                SelectObject(dc,font);rect.left=icon_rect.right;
+                const auto label=std::to_wstring(levels[i].percent)+L"%";
+                DrawTextW(dc,label.c_str(),-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+            }
+        }
+        if(keyboard_focus(demo))stroke(dc,draw.rcItem,px(9),palette.accent,px(2));
         SelectObject(dc,old);BitBlt(draw.hDC,0,0,width,height,dc,0,0,SRCCOPY);
         SelectObject(dc,old_bitmap);DeleteObject(bitmap);DeleteDC(dc);
     }
@@ -100,14 +193,19 @@
         auto& app=*reinterpret_cast<App*>(data);
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(target,preview_proc,id);
         const POINT p{static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))};
-        if(msg==WM_LBUTTONDOWN){
+        if(msg==WM_MOUSEMOVE || msg==WM_MOUSELEAVE){
+            auto clock=app.preview_bounds[2];
+            if(!app.preview_gate.visible)clock.left=std::max(clock.left,clock.right-app.px(64));
+            const bool hot=msg==WM_MOUSEMOVE && PtInRect(&clock,p);
+            if(hot!=app.preview_hover){app.preview_hover=hot;InvalidateRect(target,nullptr,FALSE);}
+        }
+        if(msg==WM_LBUTTONDOWN && islands::appearance(app.settings,nullptr).mode==islands::AppearanceMode::islands){
             for(int i=0;i<3;++i)if(PtInRect(&app.preview_bounds[i],p)){
                 app.drag_index=i;app.drag_start=p;app.moved=false;SetCapture(target);return 0;
             }
         }else if(msg==WM_MOUSEMOVE && app.drag_index>=0){
             if(std::abs(p.x-app.drag_start.x)<app.px(3) && !app.moved)return 0;
             app.moved=true;
-            app.settings.mode=islands::AppearanceMode::islands;SendMessageW(app.mode,CB_SETCURSEL,1,0);
             RECT box{};GetClientRect(target,&box);auto& b=app.settings.behavior;
             const double block=box.right/4.,pad=app.px(6),gap=app.px(3);
             const auto center=app.preview_bounds[1];

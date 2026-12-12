@@ -12,6 +12,7 @@ using Number = std::uint32_t;
 enum HideMode : Number { stationary, together, separate, edge };
 enum Profile : Number { personal, minimal, work, music, gaming, presentation };
 enum Policy : Number { pinned, automatic, contextual };
+enum DeviceFilter : Number { no_devices=0, audio_device=1, logitech_devices=2, all_devices=3 };
 enum Theme : Number { system_theme, glass, frosted, dark_glass, clear_glass, wallpaper, scheduled };
 inline constexpr const wchar_t* profile_names[]{L"Мои настройки", L"Минимализм", L"Работа", L"Музыка", L"Игры", L"Презентация"};
 struct Behavior {
@@ -22,6 +23,7 @@ struct Behavior {
     Number mini=0, announce=0, wheel=0, tint=0, spectrum=0, lyrics=0;
     Number profile=personal, alerts=0, saver=1, player_key=0, profile_key=0;
     Number left=0, center=50, right=0;
+    Number clock=0, devices=no_devices;
     bool operator==(const Behavior&) const = default;
 };
 // One set of limits for the editor, settings files and shared memory.
@@ -42,7 +44,8 @@ inline constexpr Field fields[]{
     {L"Spectrum",&Behavior::spectrum,2}, {L"Lyrics",&Behavior::lyrics,1}, {L"Profile",&Behavior::profile,presentation},
     {L"Alerts",&Behavior::alerts,1}, {L"Saver",&Behavior::saver,1}, {L"PlayerKey",&Behavior::player_key,65535},
     {L"ProfileKey",&Behavior::profile_key,65535}, {L"Left",&Behavior::left,100}, {L"Center",&Behavior::center,100},
-    {L"Right",&Behavior::right,100}
+    {L"Right",&Behavior::right,100}, {L"MinimalClock",&Behavior::clock,1},
+    {L"DeviceBattery",&Behavior::devices,all_devices}
 };
 inline void validate(Behavior& b) {
     for(const auto& f:fields) if(b.*f.member<f.low || b.*f.member>f.high)b.*f.member=Behavior{}.*f.member;
@@ -54,14 +57,25 @@ inline Behavior resolve(Behavior b, bool battery) {
     case minimal: b.hide=together;break;
     case work: b.hide=separate;b.player=automatic;b.apps=pinned;b.tray=contextual;break;
     case music: b.hide=separate;b.player=pinned;b.apps=automatic;b.tray=automatic;b.tint=1;b.mini=0;break;
-    case gaming: b.hide=together;b.thickness=0;b.alerts=b.announce=0;break;
-    case presentation: b.announce=b.alerts=b.lyrics=b.tint=b.progress=0;break;
+    case gaming: b.hide=together;b.thickness=0;b.alerts=b.announce=b.clock=b.devices=0;break;
+    case presentation: b.announce=b.alerts=b.lyrics=b.tint=b.progress=b.devices=0;break;
     default:break;
     }
     if(use_edge)b.hide=edge;
     if(b.profile==gaming || (b.saver && battery))b.shadow=b.magnet=b.glint=b.intro=b.duration=0;
     return b;
 }
+
+// The original 0.8.0 "leave clock" tray policy remains authoritative when
+// individual auto-hide is active. The independent setting also works on Windows' bar.
+inline bool minimal_clock(const Behavior& b) {
+    return b.hide==separate?b.tray==contextual:b.clock!=0;
+}
+inline void set_minimal_clock(Behavior& b,bool enabled) {
+    b.clock=enabled;
+    if(b.hide==separate)b.tray=enabled?contextual:pinned;
+}
+inline bool visual_hide(Number hide){return hide==together || hide==separate;}
 
 struct Gate {
     bool visible=true;

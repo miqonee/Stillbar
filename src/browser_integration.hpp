@@ -9,19 +9,22 @@
 #include <vector>
 #include "browser_extension_id.hpp"
 #include "browser_store.hpp"
+#include "browser_target.hpp"
 
 namespace islands::browser {
-inline constexpr wchar_t extensions_url[]=L"browser://extensions";
-inline constexpr wchar_t registry_path[]=L"Software\\Chromium\\NativeMessagingHosts\\org.stillbar.media";
-inline constexpr wchar_t connected_event[]=L"Local\\Stillbar.Yandex.Connected.v1";
-inline constexpr wchar_t disable_event[]=L"Local\\Stillbar.Yandex.Disable.v1";
-inline std::filesystem::path manifest_path(){wchar_t path[MAX_PATH]{};if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,path)))return {};return std::filesystem::path(path)/L"Stillbar"/L"Browser"/L"org.stillbar.media.json";}
-inline std::filesystem::path extension_path(){const auto manifest=manifest_path();return manifest.empty()?std::filesystem::path{}:manifest.parent_path()/L"Extension";}
+inline std::filesystem::path manifest_path(const Target& browser=yandex){
+    wchar_t path[MAX_PATH]{};
+    if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,path)))return {};
+    auto root=std::filesystem::path(path)/L"Stillbar"/L"Browser";
+    if(browser.chrome)root/=L"Chrome";
+    return root/L"org.stillbar.media.json";
+}
+inline std::filesystem::path extension_path(const Target& browser=yandex){const auto manifest=manifest_path(browser);return manifest.empty()?std::filesystem::path{}:manifest.parent_path()/L"Extension";}
 inline std::string utf8(const std::wstring& value){const int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0,nullptr,nullptr);if(!size)return {};std::string result(size,'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),result.data(),size,nullptr,nullptr);return result;}
 inline std::string json_string(const std::wstring& value){std::string result="\"";for(const unsigned char c:utf8(value)){if(c=='\\' || c=='\"')result+='\\';if(c<32)return {};result+=static_cast<char>(c);}return result+'\"';}
-inline bool prepared_at(const std::filesystem::path& path){const auto manifest=path.wstring();if(manifest.empty())return false;wchar_t actual[32768]{};DWORD size=sizeof(actual);return RegGetValueW(HKEY_CURRENT_USER,registry_path,nullptr,RRF_RT_REG_SZ,nullptr,actual,&size)==ERROR_SUCCESS && _wcsicmp(actual,manifest.c_str())==0;}
-inline bool prepared(){return prepared_at(manifest_path());}
-inline bool connected(){const auto event=OpenEventW(SYNCHRONIZE,FALSE,connected_event);if(!event)return false;const bool result=WaitForSingleObject(event,0)==WAIT_OBJECT_0;CloseHandle(event);return result;}
+inline bool prepared_at(const std::filesystem::path& path,const Target& browser=yandex){const auto manifest=path.wstring();if(manifest.empty())return false;wchar_t actual[32768]{};DWORD size=sizeof(actual);return RegGetValueW(HKEY_CURRENT_USER,browser.registry,nullptr,RRF_RT_REG_SZ,nullptr,actual,&size)==ERROR_SUCCESS && _wcsicmp(actual,manifest.c_str())==0;}
+inline bool prepared(const Target& browser=yandex){return prepared_at(manifest_path(browser),browser);}
+inline bool connected(const Target& browser=yandex){const auto event=OpenEventW(SYNCHRONIZE,FALSE,browser.connected);if(!event)return false;const bool result=WaitForSingleObject(event,0)==WAIT_OBJECT_0;CloseHandle(event);return result;}
 inline constexpr const wchar_t* extension_files[]{
     L"manifest.json", L"background.js", L"content.js", L"page.js", L"popup.html", L"popup.js", L"icon128.png"
 };
@@ -34,23 +37,46 @@ inline bool owned_by(const std::filesystem::path& manifest, const std::filesyste
     const auto owner=read_config(manifest.parent_path()/L"owner.txt");
     return !owner.empty() && owner==utf8(directory.wstring());
 }
+inline std::filesystem::path staged_host(const std::filesystem::path& host,const std::filesystem::path& root,
+                                         const Target& browser){
+    const auto stamp=std::to_wstring(std::filesystem::last_write_time(host).time_since_epoch().count());
+    return root/L"Host"/stamp/browser.host;
+}
+// The registry can outlive a manual portable upgrade or an incomplete copy.
+// Detect missing or outdated files without writing anything just by opening Settings.
+inline bool unpacked_ready(const std::filesystem::path& directory,const std::filesystem::path& manifest,
+                           const Target& browser){
+    namespace fs=std::filesystem;
+    try{
+        if(!prepared_at(manifest,browser) || !owned_by(manifest,directory))return false;
+        const auto root=manifest.parent_path(),host=directory/L"Stillbar.BrowserHost.exe";
+        const auto target=staged_host(host,root,browser);
+        if(!fs::is_regular_file(target) || fs::file_size(target)!=fs::file_size(host) ||
+           read_config(manifest).find(json_string(target.wstring()))==std::string::npos)return false;
+        for(const auto file:extension_files){
+            const auto installed=root/L"Extension"/file;
+            if(!fs::is_regular_file(installed) || fs::file_size(installed)!=fs::file_size(directory/L"browser-extension"/file))return false;
+        }
+        return read_config(root/L"Extension"/L"manifest.json")==read_config(directory/L"browser-extension"/L"manifest.json");
+    }catch(const fs::filesystem_error&){return false;}
+}
 inline LONG prepare_at(const std::filesystem::path& directory,const std::filesystem::path& manifest,
-                       std::wstring_view extension_id=STILLBAR_BROWSER_EXTENSION_ID,bool unpacked=true) {
+                       std::wstring_view extension_id=STILLBAR_BROWSER_EXTENSION_ID,bool unpacked=true,const Target& browser=yandex) {
     namespace fs=std::filesystem;
     try {
         const auto host=directory/L"Stillbar.BrowserHost.exe",source=directory/L"browser-extension";
         if(manifest.empty() || !fs::is_regular_file(host))return ERROR_FILE_NOT_FOUND;
         for(const auto file:extension_files)if(!fs::is_regular_file(source/file))return ERROR_FILE_NOT_FOUND;
         const auto root=manifest.parent_path(),installed=root/L"Extension";
-        const auto stamp=std::to_wstring(fs::last_write_time(host).time_since_epoch().count());
-        const auto target=root/L"Host"/stamp/host.filename();
+        const auto target=staged_host(host,root,browser);
         fs::create_directories(target.parent_path());
         if(!fs::exists(target))fs::copy_file(host,target);
+        else if(fs::file_size(target)!=fs::file_size(host))fs::copy_file(host,target,fs::copy_options::overwrite_existing);
         const auto expected="{\"name\":\"org.stillbar.media\",\"description\":\"Stillbar Media browser bridge\",\"type\":\"stdio\",\"path\":"+
             json_string(target.wstring())+",\"allowed_origins\":[\"chrome-extension://"+utf8(std::wstring(extension_id))+"/\"]}";
         if(unpacked)fs::create_directories(installed);
 
-        // Keep the path selected in Yandex stable. Stage all files before replacing any of them.
+        // Keep the path selected in the browser stable. Stage every file first.
         const auto staging=root/(L".pending-"+std::to_wstring(GetCurrentProcessId()));
         if(!fs::create_directory(staging))return ERROR_ALREADY_EXISTS;
         struct StagedFiles {
@@ -93,7 +119,7 @@ inline LONG prepare_at(const std::filesystem::path& directory,const std::filesys
         changes.add(L"owner",root/L"owner.txt");
         changes.add(L"manifest",manifest);
         HKEY key=nullptr;
-        const auto result=RegCreateKeyExW(HKEY_CURRENT_USER,registry_path,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr);
+        const auto result=RegCreateKeyExW(HKEY_CURRENT_USER,browser.registry,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr);
         if(result!=ERROR_SUCCESS)return result;
         struct CloseKey{HKEY value;~CloseKey(){RegCloseKey(value);}} close{key};
         if(const auto error=changes.install();error!=ERROR_SUCCESS)return error;
@@ -105,37 +131,43 @@ inline LONG prepare_at(const std::filesystem::path& directory,const std::filesys
     }catch(const fs::filesystem_error& e){return e.code().value();}
     catch(...){return ERROR_WRITE_FAULT;}
 }
-inline LONG prepare(const std::filesystem::path& directory){return prepare_at(directory,manifest_path());}
+inline LONG prepare(const std::filesystem::path& directory,const Target& browser=yandex){return prepare_at(directory,manifest_path(browser),STILLBAR_BROWSER_EXTENSION_ID,true,browser);}
 inline LONG prepare_store(const std::filesystem::path& directory){return store_available()?prepare_at(directory,manifest_path(),store_extension_id,false):ERROR_NOT_SUPPORTED;}
 inline bool uses_store(const std::filesystem::path& manifest){
     return store_available() && read_config(manifest).find("chrome-extension://"+utf8(std::wstring(store_extension_id))+"/")!=std::string::npos;
 }
-inline LONG configure_at(const std::filesystem::path& directory,const std::filesystem::path& manifest,bool refresh) {
-    const bool registered=prepared_at(manifest);
+inline LONG configure_at(const std::filesystem::path& directory,const std::filesystem::path& manifest,bool refresh,const Target& browser=yandex) {
+    const bool registered=prepared_at(manifest,browser);
     if(refresh && (!registered || !owned_by(manifest,directory)))return ERROR_SUCCESS;
-    const bool use_store=registered?uses_store(manifest):store_available();
+    const bool use_store=!browser.chrome && (registered?uses_store(manifest):store_available());
     if(use_store)return prepare_at(directory,manifest,store_extension_id,false);
-    return prepare_at(directory,manifest);
+    return prepare_at(directory,manifest,STILLBAR_BROWSER_EXTENSION_ID,true,browser);
 }
 inline LONG configure(const std::filesystem::path& directory,bool refresh) {
-    return configure_at(directory,manifest_path(),refresh);
+    // Setup's checkbox is for Yandex only. Refresh Chrome only on an existing opt-in.
+    const auto result=configure_at(directory,manifest_path(),refresh);
+    return result==ERROR_SUCCESS?configure_at(directory,manifest_path(chrome),true,chrome):result;
 }
-inline LONG disable_at(const std::filesystem::path& manifest,bool notify){
-    if(!prepared_at(manifest))return ERROR_FILE_NOT_FOUND;
-    const auto result=RegDeleteKeyW(HKEY_CURRENT_USER,registry_path);if(result!=ERROR_SUCCESS)return result;
-    if(notify)if(const auto event=OpenEventW(EVENT_MODIFY_STATE,FALSE,disable_event)){SetEvent(event);CloseHandle(event);}
+inline LONG disable_at(const std::filesystem::path& manifest,bool notify,const Target& browser=yandex){
+    if(!prepared_at(manifest,browser))return ERROR_FILE_NOT_FOUND;
+    const auto result=RegDeleteKeyW(HKEY_CURRENT_USER,browser.registry);if(result!=ERROR_SUCCESS)return result;
+    if(notify)if(const auto event=OpenEventW(EVENT_MODIFY_STATE,FALSE,browser.disable)){SetEvent(event);CloseHandle(event);}
     return ERROR_SUCCESS;
 }
-inline LONG disable(){return disable_at(manifest_path(),true);}
-inline LONG remove_owned_at(const std::filesystem::path& directory,const std::filesystem::path& manifest,bool notify){
-    if(manifest.empty() || !owned_by(manifest,directory) || !prepared_at(manifest))return ERROR_SUCCESS;
-    const auto result=disable_at(manifest,notify);
+inline LONG disable(const Target& browser=yandex){return disable_at(manifest_path(browser),true,browser);}
+inline LONG remove_owned_at(const std::filesystem::path& directory,const std::filesystem::path& manifest,bool notify,const Target& browser=yandex){
+    if(manifest.empty() || !owned_by(manifest,directory) || !prepared_at(manifest,browser))return ERROR_SUCCESS;
+    const auto result=disable_at(manifest,notify,browser);
     if(result!=ERROR_SUCCESS)return result;
     DeleteFileW(manifest.c_str());
     DeleteFileW((manifest.parent_path()/L"owner.txt").c_str());
     return ERROR_SUCCESS;
 }
-inline LONG remove_owned(const std::filesystem::path& directory){return remove_owned_at(directory,manifest_path(),true);}
+inline LONG remove_owned(const std::filesystem::path& directory){
+    const auto first=remove_owned_at(directory,manifest_path(),true);
+    const auto second=remove_owned_at(directory,manifest_path(chrome),true,chrome);
+    return first==ERROR_SUCCESS?second:first;
+}
 inline std::filesystem::path executable(){
     for(const auto folder:{CSIDL_LOCAL_APPDATA,CSIDL_PROGRAM_FILESX86,CSIDL_PROGRAM_FILES}){wchar_t path[MAX_PATH]{};if(FAILED(SHGetFolderPathW(nullptr,folder,nullptr,SHGFP_TYPE_CURRENT,path)))continue;const auto exe=std::filesystem::path(path)/L"Yandex"/L"YandexBrowser"/L"Application"/L"browser.exe";if(std::filesystem::is_regular_file(exe))return exe;}
     return {};
@@ -146,13 +178,12 @@ inline bool copy_text(HWND parent,const std::wstring& text){
     if(!OpenClipboard(parent)){GlobalFree(memory);return false;}bool result=false;
     if(EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,memory))result=true;else GlobalFree(memory);CloseClipboard();return result;
 }
-inline bool open_extension_page(HWND parent){
-    (void)parent;
-    const auto opened=OpenEventW(EVENT_MODIFY_STATE,FALSE,L"Local\\Stillbar.Yandex.ExtensionsOpened.v1");
-    const auto failed=OpenEventW(EVENT_MODIFY_STATE,FALSE,L"Local\\Stillbar.Yandex.ExtensionsFailed.v1");
+inline bool open_extension_page(const Target& browser){
+    const auto opened=OpenEventW(EVENT_MODIFY_STATE,FALSE,browser.opened);
+    const auto failed=OpenEventW(EVENT_MODIFY_STATE,FALSE,browser.failed);
     if(!opened || !failed){if(opened)CloseHandle(opened);if(failed)CloseHandle(failed);return false;}
     ResetEvent(opened);ResetEvent(failed);CloseHandle(opened);CloseHandle(failed);
-    if(const auto event=OpenEventW(EVENT_MODIFY_STATE,FALSE,L"Local\\Stillbar.Yandex.OpenExtensions.v1")){const bool sent=SetEvent(event)!=FALSE;CloseHandle(event);return sent;}
+    if(const auto event=OpenEventW(EVENT_MODIFY_STATE,FALSE,browser.open)){const bool sent=SetEvent(event)!=FALSE;CloseHandle(event);return sent;}
     return false;
 }
 inline bool event_signalled(const wchar_t* name){const auto event=OpenEventW(SYNCHRONIZE,FALSE,name);if(!event)return false;const bool result=WaitForSingleObject(event,0)==WAIT_OBJECT_0;CloseHandle(event);return result;}

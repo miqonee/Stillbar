@@ -1,6 +1,7 @@
 #pragma once
 #include "media_timeline.hpp"
 #include <optional>
+#include "browser_target.hpp"
 
 namespace islands {
 enum class PlaybackState { closed,opened,changing,stopped,playing,paused };
@@ -29,16 +30,17 @@ class PlaybackHistory {
 public:
     bool played()const{return played_;}
     void observe(PlaybackState state){if(state==PlaybackState::playing){played_=true;hidden_=MediaHideReason::none;}}
-    MediaHideReason reason(PlaybackState state,const MediaTimeline& timeline,bool timeline_valid=true,bool ordinary_pause=false)const {
+    MediaHideReason reason(PlaybackState state,const MediaTimeline& timeline,bool timeline_valid=true,std::wstring_view app={})const {
         if(state==PlaybackState::playing)return MediaHideReason::none;
         if(state==PlaybackState::closed)return MediaHideReason::closed;
         if(state==PlaybackState::stopped)return MediaHideReason::stopped;
         if(!played_)return hidden_;
         if(state!=PlaybackState::paused && state!=PlaybackState::changing)return MediaHideReason::inactive;
         if(state==PlaybackState::changing)return MediaHideReason::changing;
-        if(ordinary_pause)return MediaHideReason::none;
+        if(browser_bridge(app))return MediaHideReason::none;
         if(timeline_valid && timeline.known_duration() && timeline.position>=timeline.end)return MediaHideReason::ended;
-        if(timeline_valid && !timeline.known_duration() && timeline.position<=timeline.start)return MediaHideReason::empty_timeline;
+        // Chrome can reset the timeline on pause or when playing live content.
+        if(timeline_valid && !timeline.known_duration() && timeline.position<=timeline.start && !chrome_session(app))return MediaHideReason::empty_timeline;
         return MediaHideReason::none;
     }
     void confirm_hidden(MediaHideReason reason){if(reason!=MediaHideReason::none){played_=false;hidden_=reason;}}

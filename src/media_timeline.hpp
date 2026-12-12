@@ -11,12 +11,17 @@ struct MediaTimeline {
     using Clock=std::chrono::steady_clock;
     static constexpr double ticks_per_second=10'000'000.;
     std::int64_t start=0,end=0,minimum=0,maximum=0,position=0;
-    bool playing=false,can_seek=false;
+    bool playing=false,can_seek=false,allow_empty_bounds=false;
     double rate=1;
     Clock::time_point observed=Clock::now();
 
     bool known_duration()const{return end>start;}
-    bool seekable()const{return can_seek && known_duration() && std::min(end,maximum)>std::max(start,minimum);}
+    // Native Chrome sometimes leaves these bounds empty. Other providers
+    // (including our own bridge) deliberately use 0..0 to forbid seeking.
+    bool use_duration()const{return allow_empty_bounds && minimum==0 && maximum==0;}
+    std::int64_t seek_start()const{return use_duration()?start:std::max(start,minimum);}
+    std::int64_t seek_end()const{return use_duration()?end:std::min(end,maximum);}
+    bool seekable()const{return can_seek && known_duration() && seek_end()>seek_start();}
     std::int64_t current(Clock::time_point now=Clock::now())const {
         if(!known_duration())return position;
         const auto seconds=std::max(0.,std::chrono::duration<double>(now-observed).count());
@@ -29,7 +34,7 @@ struct MediaTimeline {
     std::optional<std::int64_t> seek(double ratio)const {
         if(!seekable() || !std::isfinite(ratio))return {};
         const long double value=start+(static_cast<long double>(end)-start)*std::clamp(ratio,0.,1.);
-        return static_cast<std::int64_t>(std::clamp(value,static_cast<long double>(std::max(start,minimum)),static_cast<long double>(std::min(end,maximum))));
+        return static_cast<std::int64_t>(std::clamp(value,static_cast<long double>(seek_start()),static_cast<long double>(seek_end())));
     }
     std::wstring elapsed(std::int64_t value)const {
         const auto seconds=static_cast<std::uint64_t>(std::max(0.L,(static_cast<long double>(value)-start)/ticks_per_second));

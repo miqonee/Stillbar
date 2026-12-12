@@ -40,9 +40,9 @@ public:
     bool rendered()const{return hit_ && hit_.Visibility()==badge_xaml::Visibility::Visible;}
     void show(bool value,bool animate) {
         if(closed_)return;
+        if(target_==value && (!running_ || animate))return;
         if(!motion_)initialize();
         if(!animate){target_=value;finish();return;}
-        if(target_==value)return;
         cancel_completion();target_=value;running_=true;hit_.IsHitTestVisible(value);
         border_.Visibility(badge_xaml::Visibility::Visible);hit_.Visibility(badge_xaml::Visibility::Visible);
         const auto compositor=visual_.Compositor();auto animation=compositor.CreateScalarKeyFrameAnimation();

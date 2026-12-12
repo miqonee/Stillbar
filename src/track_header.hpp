@@ -76,7 +76,13 @@ public:
     const std::wstring& artist()const{return caption_.artist;}
     std::wstring describe()const{return L" header_swaps="+std::to_wstring(transitions_)+L" header_transition="+std::to_wstring(animating_);}
     void foreground(header_xaml::Media::Brush brush){for(auto* layer:{&current_,&outgoing_}){layer->title.Foreground(brush);layer->artist.Foreground(brush);layer->fallback.Foreground(brush);}}
-    void text_visible(bool visible){const auto value=visible?header_xaml::Visibility::Visible:header_xaml::Visibility::Collapsed;for(auto* layer:{&current_,&outgoing_})if(layer->text.Visibility()!=value)layer->text.Visibility(value);}
+    void text_opacity(double alpha){
+        const auto value=alpha>0?header_xaml::Visibility::Visible:header_xaml::Visibility::Collapsed;
+        for(auto* layer:{&current_,&outgoing_}){
+            if(layer->text.Visibility()!=value)layer->text.Visibility(value);
+            if(layer->text.Opacity()!=alpha)layer->text.Opacity(alpha);
+        }
+    }
     void show(std::wstring title,std::wstring artist,header_xaml::Media::ImageSource art,std::uint32_t period) {
         if(closed_)return;period_=period;Caption next{title.empty()?L"Медиаплеер":std::move(title),std::move(artist),art};
         BOOL enabled=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);

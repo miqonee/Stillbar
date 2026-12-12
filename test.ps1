@@ -41,10 +41,10 @@ New-Item -ItemType Directory -Path $tests | Out-Null
 Push-Location $tests
 try {
     $flags=@('/nologo','/std:c++20','/EHsc','/W4','/WX','/MT','/utf-8','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00',"/I$PSScriptRoot\src")
-    & node --test "$PSScriptRoot\tests\browser_focus.test.cjs"
-    if($LASTEXITCODE){throw 'Browser focus tests failed'}
-    foreach($suite in @('behavior_tests','settings_tests')){
-        & cl.exe @flags "$PSScriptRoot\tests\$suite.cpp" "/Fe:$suite.exe" /link user32.lib advapi32.lib
+    & node --test "$PSScriptRoot\tests\browser_focus.test.cjs" "$PSScriptRoot\tests\browser_media.test.cjs"
+    if($LASTEXITCODE){throw 'Browser media tests failed'}
+    foreach($suite in @('behavior_tests','settings_tests','device_tests','media_tests')){
+        & cl.exe @flags "$PSScriptRoot\tests\$suite.cpp" "/Fe:$suite.exe" /link user32.lib advapi32.lib ole32.lib setupapi.lib hid.lib windowsapp.lib
         if($LASTEXITCODE){throw "$suite compilation failed"}
         & ".\$suite.exe"
         if($LASTEXITCODE){throw "$suite failed"}

@@ -116,6 +116,10 @@
     }
     void load_options(){
         loading_options=true;
+        const auto effective_settings=islands::appearance(settings,nullptr);
+        SendMessageW(mode,CB_SETCURSEL,static_cast<WPARAM>(effective_settings.mode),0);
+        SendMessageW(minimal_time,BM_SETCHECK,islands::minimal_clock(effective_settings.behavior)?BST_CHECKED:BST_UNCHECKED,0);
+        SendMessageW(battery_mode,CB_SETCURSEL,settings.behavior.devices,0);
         for(const auto& row:rows)if(row.field){
             const auto value=settings.behavior.*row.field;
             switch(row.kind){
@@ -140,8 +144,8 @@
     void layout_options(){
         if(page==5 || page==6 || page==7){
             card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
-            SetWindowTextW(page_hint,page==5?L"Нажмите на макет для показа анимации. В режиме «Окна до края» панелью управляет Windows.":
-                page==6?L"Перетаскивайте островки на макете. На панели интервалы ограничены свободным местом.":
+            SetWindowTextW(page_hint,page==5?L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows.":
+                page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Перетаскивайте островки на макете. На панели интервалы ограничены свободным местом.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
                 L"0 — свой, 1 — минимум, 2 — работа, 3 — музыка, 4 — игры, 5 — презентация. Профиль экрана важнее правила.");
             extent=142;
         }
@@ -189,20 +193,18 @@
             if(row.field==&islands::Behavior::hide && n==islands::edge && !confirm_edge()){
                 SendMessageW(row.editor,CB_SETCURSEL,value,0);return false;
             }
-            value=n;
             if(row.field==&islands::Behavior::hide){
-                settings.behavior.profile=islands::personal;
-                if(n==islands::together || n==islands::separate){
-                    settings.mode=islands::AppearanceMode::islands;SendMessageW(mode,CB_SETCURSEL,1,0);
-                }
+                islands::select_hide(settings,n);load_options();layout();return true;
+            }
+            value=n;
+            if(row.field==&islands::Behavior::profile){
                 load_options();layout();
+            }else if(row.field==&islands::Behavior::tray){
+                settings.behavior.clock=n==islands::contextual;load_options();
             }
         }else if(row.kind==SettingRow::flag && event==BN_CLICKED)value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
         else if(row.kind==SettingRow::shortcut && event==EN_CHANGE){
             value=static_cast<unsigned>(SendMessageW(row.editor,HKM_GETHOTKEY,0,0));apply_shortcuts();
         }else return false;
-        if((page==6 || row.field==&islands::Behavior::alerts) && value && settings.mode!=islands::AppearanceMode::islands){
-            settings.mode=islands::AppearanceMode::islands;SendMessageW(mode,CB_SETCURSEL,1,0);
-        }
         return true;
     }

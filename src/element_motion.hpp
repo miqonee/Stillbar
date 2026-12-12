@@ -85,6 +85,10 @@ class ElementMotion {
     static void own_native(Entry& entry,xaml::FrameworkElement element) {
         if(!entry.app)return;
         const auto object=animation_object(entry.visual);const auto current=object.ImplicitAnimations();
+        const bool attached=entry.native_owned && current==entry.owned_animations;
+        // Leave static children alone while the player or tray animates. A
+        // real reposition (or a recycled button) still gets a fresh scan.
+        if(attached && entry.visual.Offset()==element.ActualOffset() && entry.width==element.ActualWidth())return;
         if(!entry.native_owned || current!=entry.owned_animations){
             entry.native_animations=current;entry.owned_animations=entry.visual.Compositor().CreateImplicitAnimationCollection();
             if(current)for(const auto& item:current)if(item.Key()!=L"Offset" && item.Key()!=L"Opacity")entry.owned_animations.Insert(item.Key(),item.Value());
@@ -179,14 +183,17 @@ public:
                         own_native(entry,element);
                         entry.x.reset(visible_x-point.X,destination-point.X,x.velocity,period,now);
                         entry.y.reset(visible_y-point.Y,visible_y-point.Y,y.velocity,period,now);
-                        entry.alpha.reset(1,0,0,period,now);entry.position=point;entry.exiting=true;animate_entry(entry,now,true);
+                        if(entry.alpha.initialized())entry.alpha.retarget(0,period,now);
+                        else entry.alpha.reset(1,0,0,period,now);
+                        entry.position=point;entry.exiting=true;animate_entry(entry,now,true);
                     }
                     if(!entry.alpha.settled(now)){pending_=true;++item;continue;}
                 }
             }catch(...){const auto error=winrt::to_hresult();if(error==RO_E_CLOSED || error==RPC_E_DISCONNECTED)++retired_;else{++failures_;last_error_=error;}}
             if(restore(item->second)){item=entries_.erase(item);++exits_;}else ++item;
         }
-        if(animate)for(const auto& [key,entry]:entries_)if(entry.app && ((!entry.x.settled(now)) || (!entry.alpha.settled(now))))pending_=true;
+        // Enter and move animations already run on the compositor. Only exits
+        // need another layout pass so the original visual can be restored.
         initialized_=true;
     }
     std::wstring describe()const{
@@ -200,6 +207,10 @@ public:
         }catch(...){++unmeasured;}
         return L"motion moves="+std::to_wstring(moves_)+L" enters="+std::to_wstring(enters_)+L" exits="+std::to_wstring(exits_)+L" tracked="+std::to_wstring(entries_.size())+L" ghosts="+std::to_wstring(residuals)+L" failures="+std::to_wstring(failures_)+L" residual_max="+std::to_wstring(maximum)+L" motion_unmeasured="+std::to_wstring(unmeasured)+L" retired_native="+std::to_wstring(retired_)+L" last_error="+std::to_wstring(static_cast<std::uint32_t>(last_error_));
     }
-    void close()noexcept{for(auto& [key,entry]:entries_)restore(entry);entries_.clear();root_=nullptr;}
+    void reset()noexcept{
+        for(auto& [key,entry]:entries_)restore(entry);
+        entries_.clear();pending_=false;initialized_=false;
+    }
+    void close()noexcept{reset();root_=nullptr;}
 };
 }

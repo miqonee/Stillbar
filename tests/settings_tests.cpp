@@ -6,7 +6,37 @@
 #include <iostream>
 
 using namespace islands;
+static void combinations(){
+    Settings s;
+    s.mode=AppearanceMode::islands;
+    s.behavior.hide=separate;s.behavior.tray=contextual; // 0.8.0 INI
+    select_mode(s,AppearanceMode::windows);
+    assert(s.behavior.hide==stationary && minimal_clock(appearance(s,nullptr).behavior));
+    select_hide(s,edge);
+    assert(appearance(s,nullptr).mode==AppearanceMode::windows && appearance(s,nullptr).behavior.hide==edge);
+    select_clock(s,false);select_hide(s,separate);
+    assert(s.mode==AppearanceMode::islands && !minimal_clock(s.behavior));
+    select_clock(s,true);assert(s.behavior.tray==contextual);
+    select_mode(s,AppearanceMode::player_only);
+    assert(s.behavior.hide==stationary && minimal_clock(s.behavior));
+    s.behavior.profile=work;
+    assert(appearance(s,nullptr).mode==AppearanceMode::islands);
+    select_mode(s,AppearanceMode::player_only);
+    assert(appearance(s,nullptr).mode==AppearanceMode::player_only);
+    s.behavior.profile=work;
+    select_clock(s,false);
+    assert(!minimal_clock(appearance(s,nullptr).behavior) && s.behavior.apps==pinned);
+    for(Number p=personal;p<=presentation;++p){
+        s.behavior.profile=p;
+        select_mode(s,AppearanceMode::windows);
+        s.behavior.profile=p;
+        auto actual=appearance(s,nullptr);
+        assert(actual.mode==AppearanceMode::windows && !actual.behavior.mini && !actual.compact_background);
+        assert(!actual.behavior.magnet && !actual.behavior.shadow && !actual.behavior.left && !actual.behavior.right);
+    }
+}
 int main(){
+    combinations();
     wchar_t folder[MAX_PATH]{},path[MAX_PATH]{},theme[MAX_PATH]{};
     assert(GetTempPathW(MAX_PATH,folder));
     assert(GetTempFileNameW(folder,L"STB",0,path));
@@ -36,6 +66,22 @@ int main(){
     assert(GetPrivateProfileIntW(L"Behavior",L"Hide",999,theme)==999);
     assert(WritePrivateProfileStringW(L"Behavior",L"Hide",L"9999",path));
     assert(load_settings(path).behavior.hide==stationary);
+    s.mode=AppearanceMode::windows;s.compact_background=1;
+    s.behavior.clock=1;s.behavior.devices=all_devices;s.behavior.alerts=1;
+    assert(save_settings(s,path));
+    const auto native=load_settings(path);
+    assert(native.mode==AppearanceMode::windows && native.behavior==s.behavior);
+    for(auto display:{L"DISPLAY1",L"DISPLAY2"}){
+        const auto bar=appearance(native,display);
+        assert(bar.mode==AppearanceMode::windows && !bar.compact_background);
+        assert(bar.behavior.hide==stationary && !bar.behavior.mini);
+    }
+    assert(appearance(native,L"DISPLAY2").behavior.devices==all_devices);
+    assert(save_settings(native,theme,true));
+    assert(!load_settings(theme,true).behavior.devices && !load_settings(theme,true).behavior.clock);
+    assert(WritePrivateProfileStringW(L"Behavior",L"DeviceBattery",L"42",path));
+    assert(WritePrivateProfileStringW(L"Behavior",L"MinimalClock",L"2",path));
+    assert(!load_settings(path).behavior.devices && !load_settings(path).behavior.clock);
     DeleteFileW(path);DeleteFileW(theme);
     std::cout<<"Windows settings tests passed\n";
 }

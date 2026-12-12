@@ -9,6 +9,7 @@ async function refresh() {
     document.getElementById('sources').textContent = state.sources.length ? state.sources.map((source, index) => `Источник ${index + 1}: ${source.playing ? 'играет' : 'пауза'}\n${labels[source.artwork] || source.artwork}${source.artworkBytes ? ` (${source.artworkBytes} байт)` : ''}${source.artworkError ? `: ${source.artworkError}` : ''}`).join('\n\n') : 'Медиаисточников нет. Обновите вкладку и включите воспроизведение.';
   } catch { document.getElementById('connection').textContent = 'Не удалось проверить связь'; }
 }
+if (!/YaBrowser/i.test(navigator.userAgent)) document.getElementById('copy-address').textContent = 'chrome://extensions';
 document.getElementById('refresh').addEventListener('click', refresh);
 document.getElementById('reload-tab').addEventListener('click', () => chrome.tabs.reload());
 document.getElementById('reload-extension')?.addEventListener('click', () => chrome.runtime.reload());

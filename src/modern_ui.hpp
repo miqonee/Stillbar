@@ -101,13 +101,13 @@ inline void draw_control(HDC dc,HWND window,RECT rect,Palette const& palette){
     wchar_t caption[256]{},type[32]{};GetWindowTextW(window,caption,256);GetClassNameW(window,type,32);
     if(!_wcsicmp(type,TRACKBAR_CLASSW))slider(dc,window,rect,palette);
     else if(!_wcsicmp(type,L"Static")){
-        const int id=GetDlgCtrlID(window);if(id==52 || id==53 || id==56 || id==71 || id==74 || id==79 || id==83 || id==84)SetTextColor(dc,palette.muted);
+        const int id=GetDlgCtrlID(window);if(id==52 || id==53 || id==56 || id==71 || id==74 || id==79 || id==83 || id==84 || id==96)SetTextColor(dc,palette.muted);
         const auto style=GetWindowLongPtrW(window,GWL_STYLE)&SS_TYPEMASK;DrawTextW(dc,caption,-1,&rect,DT_NOPREFIX|DT_WORDBREAK|(style==SS_RIGHT?DT_RIGHT:style==SS_CENTER?DT_CENTER:DT_LEFT));
     }else if(!_wcsicmp(type,L"ComboBox")){
         rounded(dc,rect,px(5),palette.card,keyboard_focus(window)?palette.accent:palette.line);auto text=rect;text.left+=px(12);text.right-=px(32);DrawTextW(dc,caption,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
         const int x=rect.right-px(18),y=(rect.top+rect.bottom)/2;const auto pen=CreatePen(PS_SOLID,px(1),palette.text);const auto previous=SelectObject(dc,pen);MoveToEx(dc,x-px(4),y-px(2),nullptr);LineTo(dc,x,y+px(2));LineTo(dc,x+px(4),y-px(2));SelectObject(dc,previous);DeleteObject(pen);
     }else{
-        const bool checked=SendMessageW(window,BM_GETCHECK,0,0)==BST_CHECKED;auto text=rect;text.right-=px(52);DrawTextW(dc,caption,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+        const bool checked=SendMessageW(window,BM_GETCHECK,0,0)==BST_CHECKED;auto text=rect;text.left+=px(5);text.right-=px(52);DrawTextW(dc,caption,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
         const int top=(rect.bottom-px(18))/2;RECT toggle{rect.right-px(39),top,rect.right-px(5),top+px(18)};rounded(dc,toggle,px(9),checked?palette.accent:palette.background,checked?palette.accent:palette.muted);
         const int left=checked?toggle.right-px(15):toggle.left+px(3);RECT dot{left,top+px(3),left+px(12),top+px(15)};const auto color=checked?(palette.dark?palette.background:RGB(255,255,255)):palette.muted;rounded(dc,dot,px(6),color,color);
         if(keyboard_focus(window)){auto focus=rect;InflateRect(&focus,-px(2),-px(2));stroke(dc,focus,px(5),palette.accent);}

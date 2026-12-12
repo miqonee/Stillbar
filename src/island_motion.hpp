@@ -1,5 +1,6 @@
 #pragma once
-#include "behavior.hpp"
+#include "panel_layout.hpp"
+#include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <optional>
@@ -17,7 +18,63 @@ inline xa::Storyboard hold(xm::DependencyObject target,const wchar_t* name,winrt
     xa::Storyboard::SetTarget(frames,target);xa::Storyboard::SetTargetProperty(frames,name);
     xa::Storyboard story;story.Children().Append(frames);story.Begin();return story;
 }
-struct Bounds {double x=0,width=0;double mid()const{return x+width*.5;}};
+// These borders belong to Stillbar and never take input. Leave them in the
+// tree during fade-out. StartingValue lets the compositor reverse mid-flight.
+struct Hint {
+    bool shown=false;
+    float opacity=1;
+    std::uint64_t collapse_at=0;
+    void set(const xm::Controls::Border& item,bool show,Number duration,std::uint64_t now,
+             float alpha=1,float lift=0){
+        if(shown==show && (!show || opacity==alpha)){
+            if(!show && collapse_at && (now>=collapse_at || !duration)){
+                item.Visibility(xm::Visibility::Collapsed);collapse_at=0;
+            }
+            return;
+        }
+        shown=show;opacity=alpha;
+        using Preview=xm::Hosting::ElementCompositionPreview;
+        if(lift)Preview::SetIsTranslationEnabled(item,true);
+        const auto visual=Preview::GetElementVisual(item);
+        const winrt::Windows::Foundation::Numerics::float3 destination{0,show?0.f:-lift,0};
+        const bool hidden=item.Visibility()==xm::Visibility::Collapsed;
+        if(show)item.Visibility(xm::Visibility::Visible);
+        collapse_at=show?0:now+duration;
+        if(!duration){
+            visual.StopAnimation(L"Opacity");visual.Opacity(show?alpha:0.f);
+            if(lift){visual.Properties().StopAnimation(L"Translation");visual.Properties().InsertVector3(L"Translation",destination);}
+            if(!show)item.Visibility(xm::Visibility::Collapsed);
+            collapse_at=0;return;
+        }
+        const auto c=visual.Compositor();
+        auto fade=c.CreateScalarKeyFrameAnimation();
+        if(hidden)fade.InsertKeyFrame(0,0);
+        else fade.InsertExpressionKeyFrame(0,L"this.StartingValue");
+        const auto ease=c.CreateCubicBezierEasingFunction({.2f,0},{.3f,1});
+        fade.InsertKeyFrame(1,show?alpha:0.f,ease);
+        fade.Duration(std::chrono::milliseconds(duration));
+        visual.StartAnimation(L"Opacity",fade);
+        if(lift){
+            auto slide=c.CreateVector3KeyFrameAnimation();
+            if(hidden)slide.InsertKeyFrame(0,{0,-lift,0});
+            else slide.InsertExpressionKeyFrame(0,L"this.StartingValue");
+            slide.InsertKeyFrame(1,destination,ease);slide.Duration(fade.Duration());
+            visual.Properties().StartAnimation(L"Translation",slide);
+        }
+    }
+    void clear(const xm::Controls::Border& item,bool translated=false)noexcept{
+        shown=false;collapse_at=0;
+        try{
+            const auto visual=xm::Hosting::ElementCompositionPreview::GetElementVisual(item);
+            visual.StopAnimation(L"Opacity");visual.Opacity(1);
+            if(translated){
+                visual.Properties().StopAnimation(L"Translation");
+                xm::Hosting::ElementCompositionPreview::SetIsTranslationEnabled(item,false);
+            }
+            item.Visibility(xm::Visibility::Collapsed);
+        }catch(...){}
+    }
+};
 struct Layer {
     xm::FrameworkElement element{nullptr};
     xa::Storyboard hit{nullptr},move{nullptr},override_transform{nullptr};
@@ -37,11 +94,26 @@ struct Layer {
         group.Children().Append(transform);
         override_transform=hold(target,L"RenderTransform",group);
     }
-    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0){
+    void scale(double destination,Number duration){
+        const auto initial=transform.ScaleX();
+        if(move)move.Stop();
+        move=xa::Storyboard{};
+        transform.CenterX(element.ActualWidth()/2);transform.CenterY(element.ActualHeight()/2);
+        for(const auto axis:{L"ScaleX",L"ScaleY"}){
+            xa::DoubleAnimation animation;
+            animation.From(initial);animation.To(destination);
+            animation.Duration(xm::DurationHelper::FromTimeSpan(std::chrono::milliseconds(duration)));
+            xa::CubicEase ease;ease.EasingMode(xa::EasingMode::EaseOut);animation.EasingFunction(ease);
+            xa::Storyboard::SetTarget(animation,transform);xa::Storyboard::SetTargetProperty(animation,axis);
+            move.Children().Append(animation);
+        }
+        move.Begin();
+    }
+    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0,bool clock=false){
         if(!element)return;
         if(!value && !hit && element.IsHitTestVisible())hit=hold(element,L"IsHitTestVisible",winrt::box_value(false));
         if(value && hit){hit.Stop();hit=nullptr;}
-        const auto alpha=element.Opacity(),y=transform.TranslateY(),sx=transform.ScaleX(),sy=transform.ScaleY();
+        const auto alpha=element.Opacity(),x=transform.TranslateX(),y=transform.TranslateY(),sx=transform.ScaleX(),sy=transform.ScaleY();
         if(move)move.Stop();move=xa::Storyboard{};
         transform.CenterX(pivot);transform.CenterY(height);
         const auto add=[&](xm::DependencyObject target,const wchar_t* property,double from,double to){
@@ -57,11 +129,12 @@ struct Layer {
             xa::Storyboard::SetTarget(frames,target);xa::Storyboard::SetTargetProperty(frames,property);
             move.Children().Append(frames);
         };
-        transform.TranslateX(shift);
+        if(clock || std::abs(shift-x)>.01)add(transform,L"TranslateX",x,shift+(clock && !value?10.:0.));
+        else transform.TranslateX(shift);
         add(element,L"Opacity",stagger?0:alpha,value?opacity:0.);
-        add(transform,L"TranslateY",stagger?height*.6:y,value || style==2?0.:style==1?3.:height);
-        add(transform,L"ScaleX",sx,value || style!=1?1.:.34);
-        add(transform,L"ScaleY",sy,value || style!=1?1.:.05);
+        add(transform,L"TranslateY",stagger?height*.6:y,value || clock || style==2?0.:style==1?3.:height);
+        add(transform,L"ScaleX",sx,value || clock || style!=1?1.:.34);
+        add(transform,L"ScaleY",sy,value || clock || style!=1?1.:.05);
         move.Begin();
     }
     void clear()noexcept{
@@ -74,17 +147,21 @@ struct Group {
     Gate gate;
     Bounds bounds;
     std::optional<bool> target;
+    bool folded=false,animated=false;
+    Number style=0;
     double shift=0,applied_shift=0;
-    void reset()noexcept{content.clear();background.clear();gate={};target.reset();shift=applied_shift=0;}
-    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index){
-        if(visible==target && shift==applied_shift)return;
+    void reset()noexcept{content.clear();background.clear();gate={};target.reset();folded=false;shift=applied_shift=0;}
+    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false){
+        if(visible==target && std::abs(shift-applied_shift)<.1 && folded==clock &&
+           (visible || style==b.motion) && (!animated || (animate && b.duration)))return;
         const auto stagger=!target && b.intro && animate && b.duration?1+index*55:0;
         const auto ms=animate?b.duration:0;
         if(!content.element)return;
         const auto center=content.element.ActualWidth()/2;
-        content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger);
-        background.show(visible,b.motion,ms,bounds.mid()-shift,height,shift,stagger);
-        target=visible;applied_shift=shift;
+        content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger,clock || folded);
+        if(!target || !((visible || clock) && (*target || folded)) || shift!=applied_shift)
+            background.show(visible || clock,b.motion,ms,bounds.mid()-shift,height,shift,stagger);
+        target=visible;applied_shift=shift;folded=clock;animated=ms!=0;style=b.motion;
     }
 };
 }

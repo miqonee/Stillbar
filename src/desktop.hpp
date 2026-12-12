@@ -50,7 +50,17 @@ inline Settings appearance(Settings value, const wchar_t* device){
     auto& b=value.behavior;
     for(const auto& d:value.displays)if(d.profile && device && !_wcsicmp(device,d.device))b.profile=d.profile-1;
     b=resolve(b,value.on_battery!=0);
-    if(b.profile!=personal || b.hide==together || b.hide==separate)value.mode=AppearanceMode::islands;
+    if(value.mode==AppearanceMode::windows){
+        // Profiles may change while the user wants Explorer's native layout.
+        // Disable visual overrides in the effective copy, retaining their settings.
+        b.hide=b.hide==edge?edge:stationary;
+        b.mini=b.announce=b.wheel=b.lyrics=b.progress=0;
+        value.compact_background=0;
+    }else if(b.profile!=personal || visual_hide(b.hide))value.mode=AppearanceMode::islands;
+    if(value.mode!=AppearanceMode::islands){
+        b.shadow=b.magnet=b.glint=b.merge=b.intro=b.adapt=b.left=b.right=0;
+        b.center=50;
+    }
     if(b.profile==gaming || (b.saver && value.on_battery)){
         value.animation_ms=value.island_blur=value.popup_blur=value.popup_visualizer=0;
     }
@@ -61,5 +71,37 @@ inline Settings appearance(Settings value, const wchar_t* device){
         if(!(b.profile==gaming || (b.saver && value.on_battery)))value.popup_blur=value.island_blur=blurs[b.theme];
     }
     return value;
+}
+
+// Explicit layout choices also update the controls that can implicitly
+// select islands. Focus rules and monitor overrides stay in the profile.
+inline void select_mode(Settings& s,AppearanceMode mode){
+    if(mode==appearance(s,nullptr).mode)return;
+    auto& b=s.behavior;
+    if(mode!=AppearanceMode::islands){
+        b.clock=minimal_clock(b);
+        b.profile=personal;
+        if(b.hide!=edge || mode==AppearanceMode::windows)b.hide=stationary;
+    }
+    s.mode=mode;
+}
+inline void select_hide(Settings& s,Number hide){
+    auto& b=s.behavior;
+    b.clock=minimal_clock(b);
+    b.profile=personal;b.hide=hide;
+    if(visual_hide(hide))s.mode=AppearanceMode::islands;
+    if(hide==separate && b.clock)b.tray=contextual;
+}
+inline void select_clock(Settings& s,bool enabled){
+    auto& b=s.behavior;
+    const auto current=appearance(s,nullptr).behavior;
+    if(b.profile==gaming && enabled)b.profile=personal;
+    if(b.profile!=personal && current.hide==separate){
+        b.profile=personal;b.hide=separate;
+        b.player=current.player;b.apps=current.apps;
+        s.mode=AppearanceMode::islands;
+    }
+    if(!enabled && b.tray==contextual)b.tray=pinned;
+    set_minimal_clock(b,enabled);
 }
 }

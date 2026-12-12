@@ -17,6 +17,7 @@ $custom=Join-Path $install 'keep-me.txt'
 $uninstaller=Join-Path $install 'Uninstall.exe'
 $uninstallKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillbar'
 $browserKey='HKCU:\Software\Chromium\NativeMessagingHosts\org.stillbar.media'
+$chromeKey='HKCU:\Software\Google\Chrome\NativeMessagingHosts\org.stillbar.media'
 function Invoke-StillbarSetup([string]$Options,[switch]$ExpectFailure){
     $start=[Diagnostics.ProcessStartInfo]::new()
     $start.FileName=$installer
@@ -44,11 +45,12 @@ New-Item -ItemType Directory -Path $install | Out-Null
 $iniHash=(Get-FileHash -LiteralPath $ini).Hash
 if($CleanRunner){
     if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-       (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $browserKey)){
+       (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $browserKey) -or (Test-Path -LiteralPath $chromeKey)){
         throw 'The full installation test needs a fresh GitHub-hosted runner.'
     }
     Invoke-StillbarSetup ''
     Assert-StillbarFiles
+    if(Test-Path -LiteralPath $chromeKey){throw 'Setup must leave Chrome disabled by default'}
     if(!(Test-Path -LiteralPath $uninstaller) -or !(Test-Path -LiteralPath $browserKey) -or
        !(Test-Path -LiteralPath "$env:LOCALAPPDATA\Stillbar\Browser\Extension\manifest.json")){
        throw 'Missing uninstall or browser registration'
@@ -90,14 +92,14 @@ if($CleanRunner){
     }while([DateTime]::UtcNow -lt $deadline)
     if(!$app -or !$app.MainWindowHandle){throw 'Stillbar did not relaunch'}
     . (Join-Path $PSScriptRoot 'settings-window.ps1')
-    Assert-StillbarSettingsWindow $app.MainWindowHandle $ini
+    Assert-StillbarSettingsWindow $app.MainWindowHandle $ini -TestChrome
     Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait
     if(!$app.WaitForExit(10000)){throw 'Relaunched app did not exit'}
     Assert-StillbarFiles
     Write-Output 'PASS: waited for old process, restarted the installed app with playback disabled'
     $process=Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$install" -WindowStyle Hidden -Wait -PassThru
     if($process.ExitCode -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstallKey) -or
-       (Test-Path -LiteralPath $browserKey) -or (Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or
+       (Test-Path -LiteralPath $browserKey) -or (Test-Path -LiteralPath $chromeKey) -or (Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or
        !(Test-Path -LiteralPath $custom)){throw 'Uninstall test failed'}
     Write-Output 'PASS: per-user install, integration and uninstall'
 }

@@ -105,7 +105,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         auto player_material=material_;
         if(b.tint && cover_accent_){player_material.source=nullptr;player_material.color=mix(material_.color,*cover_accent_,32);}
         if(expanded_)expanded_->configure(settings_,dark,player_material);
-        for(auto item:{notice_,clock_badge_}){paint_border(item,material_.color);round_border(item,settings_.radius);}
+        paint_border(notice_,material_.color);round_border(notice_,settings_.radius);
         const auto opacity_for=[&](double alpha){return b.adapt?(maximized_?std::max(alpha,.90):alpha*.70):alpha;};
         const ui::Border borders[]{media_border_,apps_border_,tray_border_};
         const bool advanced=settings_.mode==AppearanceMode::islands && settings_.advanced;
@@ -120,7 +120,17 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         if(media_surface_host_)media_surface_host_.Visibility(settings_.mode==AppearanceMode::islands?xaml::Visibility::Visible:xaml::Visibility::Collapsed);
         media_border_.Background(xaml::Media::SolidColorBrush{winrt::Windows::UI::Colors::Transparent()});
         const auto foreground=xaml::Media::SolidColorBrush{dark?winrt::Windows::UI::Color{255,243,244,247}:winrt::Windows::UI::Color{255,25,28,34}};
-        notice_text_.Foreground(foreground);clock_text_.Foreground(foreground);
+        notice_text_.Foreground(foreground);
+        const auto native_dark=frame_.ActualTheme()==xaml::ElementTheme::Dark;
+        const auto tray_ink=settings_.mode==AppearanceMode::islands || dark==native_dark?foreground:
+            Brush{native_dark?Color{255,243,244,247}:Color{255,25,28,34}};
+        clock_text_.Foreground(tray_ink);
+        for(auto& item:batteries_){
+            item.label.Foreground(tray_ink);item.level={};
+            auto tint=material_.color;
+            tint.A=settings_.mode==AppearanceMode::islands?static_cast<BYTE>(settings_.opacity*255):0;
+            paint_border(item.box,tint);round_border(item.box,std::min(13.,settings_.radius));
+        }
         if(header_)header_->foreground(foreground);
         for(const auto& button:{previous_,play_,next_})button.Foreground(foreground);
     }
@@ -194,6 +204,11 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const auto now=motion::Clock::now();BOOL system_animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&system_animations,0);const bool animate=settings_.animation_ms && system_animations;
         available_height_=height;can_animate_=animate;
         const auto& b=settings_.behavior;
+        if(settings_.mode==AppearanceMode::windows && !minimal_clock(b) && !b.alerts && !b.devices){
+            player_present_=false;
+            if(badge_)badge_->show(false,false);
+            return;
+        }
         const auto tray_point=motion::layout_position(tray_,root_);
         const double reserve=std::max(width-tray_point.X+12,settings_.inset+284);
         const double available_frame=std::max(120.,width-2*reserve);
@@ -204,7 +219,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const double inset=std::min(settings_.inset,std::max(0.,(height-32)/2));
         const double island_height=height-2*inset;
         double first=width,last=0;
-        bool widget=false;
+        motion::Bounds widget;
         std::vector<xaml::FrameworkElement> animated_elements;
         const auto count=xaml::Media::VisualTreeHelper::GetChildrenCount(repeater_);
         for(int index=0;index<count;++index){
@@ -212,58 +227,93 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
             if(!child || child.Visibility()!=xaml::Visibility::Visible || child.ActualWidth()<1)continue;
             const auto type=winrt::get_class_name(child);const auto point=motion::layout_position(child,root_);
             if(point.X+child.ActualWidth()<=0 || point.X>=width || point.Y+child.ActualHeight()<=0 || point.Y>=height)continue;
-            if(type==L"Taskbar.AugmentedEntryPointButton"){widget=true;continue;}
+            if(type==L"Taskbar.AugmentedEntryPointButton"){
+                widget={point.X,child.ActualWidth()};continue;
+            }
             animated_elements.push_back(child);
             first=std::min(first,static_cast<double>(point.X));last=std::max(last,point.X+child.ActualWidth());
         }
-        if(last<=first)return;
         const bool islands=settings_.mode==AppearanceMode::islands;
-        const double app_width=settings_.apps_autosize?last-first+16:frame_width+16;
-        double app_left=width/2-app_width/2;
+        const bool measured=last>first;
+        if(!measured){
+            if(islands)return;
+            first=last=width/2;
+        }
+        const double app_width=!islands || settings_.apps_autosize?last-first+16:frame_width+16;
+        double app_left=islands?width/2-app_width/2:first-8;
         const double tray_origin=std::max(0.,static_cast<double>(tray_point.X)-2);
-        const double tray_width=std::max(1.,width-settings_.inset-tray_origin);
-        mini_=b.mini && !mini_hover_ && island_height>=34;
-        double player_width=mini_?42:272;
-        if(!mini_ && first-8<settings_.inset+player_width+12)player_width=126;
-        const bool show=media_available_ && allow_player_ && !widget && first-8>=settings_.inset+player_width+12;
+        const double tray_width=std::max(1.,width-(islands?settings_.inset:4.)-tray_origin);
+        const auto slots=motion::panel_slots(settings_.inset,{app_left,app_width},tray_origin,widget);
+        const bool after_apps=slots.use_right(!islands);
+        const double room=after_apps?slots.right.width:slots.left.width;
+        const bool mini_enabled=(b.mini || room<motion::controls_width) && island_height>=34;
+        const auto target=motion::player_target(room,mini_enabled,mini_hover_);
+        const bool show=media_available_ && allow_player_ && measured && room>=target && settings_.mode!=AppearanceMode::windows;
+        const bool resize=animate && show && mini_enabled && b.mini;
+        const auto player_width=player_width_.update(target,room,settings_.animation_ms,resize,now);
+        if(resize && player_width_.pending(now))request_layout();
+        mini_=player_width<motion::controls_width-.5;
         player_present_=show;
-        const double free_left=std::max(0.,app_left-settings_.inset-(show?player_width+10:0));
+        const double free_left=std::max(0.,slots.left.width-(show?player_width:0.));
         const double free_right=std::max(0.,tray_origin-app_left-app_width-10);
-        const double dx=islands?(b.center<50?free_left:free_right)*(static_cast<double>(b.center)-50)/50:0;
+        double dx=islands?(b.center<50?free_left:free_right)*(static_cast<double>(b.center)-50)/50:0;
+        if(widget.width>0){
+            dx=std::clamp(dx,std::min(0.,settings_.inset-widget.x),std::max(0.,tray_origin-10-widget.right()));
+            widget.x+=dx;
+        }
         app_left+=dx;
-        const double player_x=settings_.inset+(islands?std::max(0.,free_left+dx)*b.left/100.:0);
-        const double tx=islands?-std::max(0.,free_right-dx)*b.right/100.:0;
+        const double free_tray=tray_origin-std::max(app_left+app_width,widget.right())-10;
+        const double tx=islands?-std::max(0.,free_tray)*b.right/100.:0;
+        const auto shifted=motion::panel_slots(settings_.inset,{app_left,app_width},tray_origin+tx,widget);
+        const double player_x=after_apps?shifted.right.x:
+            shifted.left.x+std::max(0.,shifted.left.width-player_width)*b.left/100.;
+        battery_space_=show && after_apps?motion::after_player(shifted.right,player_x+player_width):shifted.right;
+        notice_space_=show && !after_apps?motion::after_player(shifted.left,player_x+player_width):shifted.left;
+        if(!measured)battery_space_=notice_space_={};
         groups_[0].bounds={player_x,player_width};
         groups_[1].bounds={app_left,app_width};groups_[1].shift=dx;
         groups_[2].bounds={tray_origin+tx,tray_width};groups_[2].shift=tx;
         if(islands){
             const auto left_gap=app_left-player_x-player_width,right_gap=tray_origin+tx-app_left-app_width;
             const double extend_left=b.merge && show && left_gap<22 && b.hide!=separate?left_gap+island_height*.5:0.;
-            const double extend_right=b.merge && right_gap<22 && b.hide!=separate?right_gap+island_height*.5:0.;
+            const double extend_right=b.merge && right_gap<22 && b.hide!=separate && !minimal_clock(b)?right_gap+island_height*.5:0.;
             app_surface_->place(width,width/2+(extend_right-extend_left)/2,.5,inset,std::max(1.,app_width+extend_left+extend_right),island_height,settings_.animation_ms,animate,now);
-            tray_surface_->place(width,width-settings_.inset,1,inset,tray_width,island_height,settings_.animation_ms,animate,now);
+            if(!minimal_clock(b))tray_surface_->place(width,width-settings_.inset,1,inset,tray_width,island_height,settings_.animation_ms,animate,now);
         }
-        visible(previous_,!mini_ && latest_snapshot_.previous);visible(play_,!mini_);visible(next_,!mini_ && latest_snapshot_.next);
-        visible(ring_,show && mini_);
-        set_double(ring_,ui::Canvas::LeftProperty(),player_x-(islands?player_x:std::max(0.,settings_.inset-8))+4);
-        set_double(ring_,ui::Canvas::TopProperty(),((islands?island_height:height)-34)/2);
-        if(header_)header_->text_visible(player_width>=200);
-        const double caption_margin=player_width>=200?10.:0.;
+        const auto reveal=motion::player_reveal(player_width,room);
+        const auto control=[&](const ui::Button& button,bool supported){
+            visible(button,supported && reveal.controls>0);
+            if(button.Opacity()!=reveal.controls)button.Opacity(reveal.controls);
+            if(button.IsHitTestVisible()!=(reveal.controls>=.5))button.IsHitTestVisible(reveal.controls>=.5);
+        };
+        control(previous_,latest_snapshot_.previous);control(play_,true);control(next_,latest_snapshot_.next);
+        visible(ring_,show && b.mini && reveal.ring>0);
+        if(ring_.Opacity()!=reveal.ring)ring_.Opacity(reveal.ring);
+        if(header_)header_->text_opacity(reveal.caption);
+        const double caption_margin=10*reveal.caption;
         if(summary_ && std::abs(summary_.Margin().Right-caption_margin)>.1)summary_.Margin({0,0,caption_margin,0});
         if(!show && expanded_)expanded_->dismiss();
         const bool widget_mode=settings_.mode==AppearanceMode::player_only;
-        const double hit_left=widget_mode?std::max(0.,settings_.inset-8):player_x;
+        const auto hit=motion::player_hitbox(groups_[0].bounds,widget_mode);
         const double hit_top=widget_mode?0:inset;
-        const double hit_width=widget_mode?std::min(first-12,settings_.inset+player_width+8)-hit_left:player_width;
-        set_double(player_hit_area_,ui::Canvas::LeftProperty(),hit_left);set_double(player_hit_area_,ui::Canvas::TopProperty(),hit_top);
-        set_double(player_hit_area_,xaml::FrameworkElement::WidthProperty(),std::max(player_width,hit_width));set_double(player_hit_area_,xaml::FrameworkElement::HeightProperty(),widget_mode?height:island_height);
-        place(media_border_,player_x-hit_left,inset-hit_top,player_width,island_height);
+        const double hit_height=widget_mode?height:island_height;
+        set_double(player_hit_area_,ui::Canvas::LeftProperty(),hit.x);set_double(player_hit_area_,ui::Canvas::TopProperty(),hit_top);
+        set_double(player_hit_area_,xaml::FrameworkElement::WidthProperty(),hit.width);set_double(player_hit_area_,xaml::FrameworkElement::HeightProperty(),hit_height);
+        place(media_border_,player_x-hit.x,inset-hit_top,player_width,island_height);
+        set_double(ring_,ui::Canvas::LeftProperty(),player_x-hit.x+(motion::mini_width-34)/2);
+        set_double(ring_,ui::Canvas::TopProperty(),(hit_height-34)/2);
         if(settings_.mode==AppearanceMode::islands && media_surface_)media_surface_->place(player_width,0,0,0,player_width,island_height,settings_.animation_ms,animate,now);
         if(expanded_)expanded_->anchor_width(player_width);
-        if(badge_)badge_->show(show,animate);
-        tray_elements(tray_,animated_elements);
+        if(badge_)badge_->show(show,animate && measured && room>=target);
+        if(islands && animate)tray_elements(tray_,animated_elements);
         if(decorated_ || (pulse_ && pulse_.IsEnabled()))interact();
-        if(element_motion_){element_motion_->update(animated_elements,settings_.animation_ms,animate && settings_.mode==AppearanceMode::islands,now,first,last);if(element_motion_->pending())request_layout();}
+        if(element_motion_ && islands){
+            if(!animate)element_motion_->reset();
+            else{
+                element_motion_->update(animated_elements,settings_.animation_ms,true,now,first,last);
+                if(element_motion_->pending())request_layout();
+            }
+        }
     }
     void configure_native() {
         if(app_surface_)app_surface_->reset();if(tray_surface_)tray_surface_->reset();
@@ -271,6 +321,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         for(auto&& override:native_overrides_)override.Stop();native_overrides_.clear();
         const bool islands=settings_.mode==AppearanceMode::islands;
         if(repeater_animation_){if(islands)repeater_animation_->disable();else repeater_animation_->restore();}
+        if(!islands && element_motion_)element_motion_->reset();
         canvas_.Visibility(islands?xaml::Visibility::Visible:xaml::Visibility::Collapsed);
         if(islands){
             native_overrides_.push_back(double_override(native_background_,L"Opacity",0));
@@ -336,33 +387,58 @@ public:
     void player_screen(bool active){allow_player_=active;if(!active && expanded_)expanded_->dismiss(true);request_layout();}
     void apply(Settings settings){
         const bool changed=settings.mode!=settings_.mode || settings.compact_background!=settings_.compact_background;
-        const bool reset=changed || settings.behavior!=settings_.behavior || settings.on_battery!=settings_.on_battery;
+        const bool reset=changed || motion::interaction_changed(settings_.behavior,settings.behavior);
+        const bool player=allow_player_ && settings.mode!=AppearanceMode::windows;
+        if(settings.mode==AppearanceMode::windows && expanded_)expanded_->dismiss(true);
         if(settings.behavior.profile!=settings_.behavior.profile){
             announce_until_=0;
             if(settings.behavior.profile==presentation && expanded_)expanded_->dismiss(true);
         }
         if(reset)reset_interaction();
-        settings_=settings;if(changed)configure_native();if(reset)setup_interaction();
+        settings_=settings;if(changed)configure_native();
+        if(reset)setup_interaction();else configure_pulse();
+        if(!player){
+            if(loading_art_ || cover_source_){++image_generation_;loading_art_=false;cover_source_=nullptr;cover_accent_.reset();}
+            artwork_revision_=0;announce_until_=0;
+            if(badge_)badge_->show(false,false);
+        }
         if((!settings_.animation_ms || settings_.behavior.profile==presentation) && header_)header_->finish();
-        restyle();present_header();request_layout();
+        restyle();
+        if(player)render_media();
+        request_layout();
     }
-    void expand_player(bool preview=false){if(active_ && expanded_ && badge_ && badge_->target()){
+    void expand_player(bool preview=false){if(active_ && settings_.mode!=AppearanceMode::windows && expanded_ && badge_ && badge_->target()){
             force_until_=GetTickCount64()+1000;interact();expanded_->toggle(media_border_,preview);
         }}
     void media(MediaSnapshot snapshot){
-        if(!active_)return;if(snapshot.visible!=media_available_){if(snapshot.visible)++media_shows_;else ++media_hides_;}media_available_=snapshot.visible;latest_snapshot_=snapshot;
+        if(!active_)return;
+        const bool same=snapshot.same_presentation(latest_snapshot_);
+        if(snapshot.visible!=media_available_){if(snapshot.visible)++media_shows_;else ++media_hides_;}
+        media_available_=snapshot.visible;latest_snapshot_=std::move(snapshot);
+        if(!allow_player_ || settings_.mode==AppearanceMode::windows)return;
+        if(same){
+            if(expanded_)expanded_->timeline(latest_snapshot_.timeline);
+            return;
+        }
+        render_media();request_layout();
+    }
+    void render_media(){
+        const auto& snapshot=latest_snapshot_;
         if(snapshot.playing && !snapshot.title.empty() && snapshot.title!=last_title_){
             if(settings_.behavior.announce)announce_until_=GetTickCount64()+2400;
             last_title_=snapshot.title;
         }
         const bool ready=snapshot.available && snapshot.playback_valid;
         previous_.IsEnabled(ready && snapshot.previous);next_.IsEnabled(ready && snapshot.next);play_.IsEnabled(ready && snapshot.toggle);play_glyph_.Text(snapshot.playing?L"\xE769":L"\xE768");
-        previous_.Visibility(snapshot.previous?xaml::Visibility::Visible:xaml::Visibility::Collapsed);next_.Visibility(snapshot.next?xaml::Visibility::Visible:xaml::Visibility::Collapsed);
         if(snapshot.artwork_revision!=artwork_revision_){
             artwork_revision_=snapshot.artwork_revision;const auto generation=++image_generation_;
-            if(snapshot.thumbnail){loading_art_=true;auto stream=snapshot.thumbnail.CloneStream();stream.Seek(0);load_cover(stream,generation);}else{loading_art_=false;cover_source_=nullptr;cover_accent_.reset();if(settings_.behavior.tint)restyle();}
+            if(snapshot.thumbnail)try{
+                auto stream=snapshot.thumbnail.CloneStream();stream.Seek(0);
+                loading_art_=true;load_cover(stream,generation);
+            }catch(...){loading_art_=false;cover_source_=nullptr;cover_accent_.reset();}
+            else{loading_art_=false;cover_source_=nullptr;cover_accent_.reset();if(settings_.behavior.tint)restyle();}
         }
-        present_header();request_layout();
+        present_header();
     }
     void close() noexcept {
         active_=false;++image_generation_;

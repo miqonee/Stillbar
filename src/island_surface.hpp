@@ -22,6 +22,7 @@ class IslandSurface {
     surface_composition::CompositionEffectBrush blur_brush_{nullptr};
     surface_xaml::Media::Brush blur_paint_{nullptr};
     Spring width_,anchor_motion_;
+    bool moving_=false;
     double anchor_=0,alignment_=0,frame_width_=-1,height_=-1,top_=-1,radius_=12;
     std::uint64_t changes_=0;
 
@@ -68,7 +69,7 @@ public:
         const bool resized=std::abs(frame_width-frame_width_)>.2 || std::abs(height-height_)>.2 || std::abs(top-top_)>.2;
         const bool initialized=width_.initialized() && !resized && std::abs(alignment-alignment_)<.001;
         const bool unchanged=initialized && std::abs(width-width_.target())<.05 && std::abs(anchor-anchor_)<.05;
-        if(unchanged && animate)return;
+        if(unchanged && (animate || width_.settled(now) || !moving_))return;
         const double period=std::max(80u,period_ms)/1000.;
         if(resized){
             border_.Width(frame_width);border_.Height(height);surface_xaml::Controls::Canvas::SetLeft(border_,0);surface_xaml::Controls::Canvas::SetTop(border_,top);
@@ -81,7 +82,8 @@ public:
         if(!initialized || !animate){width_.reset(width,width,0,period,now);anchor_motion_.reset(anchor,anchor,0,period,now);}
         else{width_.retarget(width,period,now);anchor_motion_.retarget(anchor,period,now);}
         stop();geometry_.Size({static_cast<float>(width),static_cast<float>(height)});geometry_.Offset({static_cast<float>(anchor-alignment*width),0});
-        if(!initialized || !animate)return;
+        moving_=initialized && animate;
+        if(!moving_)return;
         ++changes_;
         const auto compositor=visual_.Compositor();const auto easing=compositor.CreateLinearEasingFunction();
         auto size=compositor.CreateVector2KeyFrameAnimation(),offset=compositor.CreateVector2KeyFrameAnimation();
@@ -95,7 +97,7 @@ public:
         const auto timespan=std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(duration));
         size.Duration(timespan);offset.Duration(timespan);geometry_.StartAnimation(L"Size",size);geometry_.StartAnimation(L"Offset",offset);
     }
-    void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};}
+    void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};moving_=false;}
     void close() noexcept {
         stop();try{if(border_){border_.Background(nullptr);surface_xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(border_,nullptr);}if(visual_)visual_.Clip(nullptr);}catch(...){}
         border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;color_brush_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;
