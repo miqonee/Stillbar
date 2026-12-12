@@ -22,6 +22,8 @@ constexpr UINT tray_message=WM_APP+32;
 constexpr UINT apply_timer=1;
 constexpr UINT browser_timer=2;
 constexpr UINT update_timer=3;
+constexpr UINT release_timer=4;
+constexpr UINT release_interval_ms=60*60*1000;
 constexpr UINT reload_message=WM_APP+33;
 constexpr UINT show_message=WM_APP+34;
 constexpr UINT enable_id=10,disable_id=11,advanced_id=12,autostart_id=13,exit_id=14,mode_id=15,compact_id=16,outline_id=17,tabs_id=18,popup_outline_id=19,visualizer_id=55,preview_id=57;
@@ -105,8 +107,43 @@ struct App {
         SendMessageW(apps_auto,BM_SETCHECK,settings.apps_autosize?BST_CHECKED:BST_UNCHECKED,0);
         update_values();layout();if(session)session->send(islands::Command::apply,&settings);update_status();
     }
-    void tray(bool add) {
-        NOTIFYICONDATAW data{sizeof(data)};data.hWnd=window;data.uID=1;data.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;data.uCallbackMessage=tray_message;data.hIcon=small_icon;wcscpy_s(data.szTip,L"Stillbar");Shell_NotifyIconW(add?NIM_ADD:NIM_DELETE,&data);
+    void tray(DWORD action,bool notify=false) {
+        NOTIFYICONDATAW data{sizeof(data)};
+        data.hWnd=window;data.uID=1;data.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
+        data.uCallbackMessage=tray_message;data.hIcon=small_icon;
+        const auto tip=available?L"Stillbar — доступна версия "+available->tag.substr(1):std::wstring(L"Stillbar");
+        wcscpy_s(data.szTip,tip.c_str());
+        if(notify){
+            data.uFlags|=NIF_INFO;data.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND;
+            wcscpy_s(data.szInfoTitle,tip.c_str());
+            wcscpy_s(data.szInfo,L"Откройте Stillbar, чтобы установить обновление и перезапустить программу.");
+        }
+        Shell_NotifyIconW(action,&data);
+    }
+    void show_updates(){
+        page=3;scroll=0;layout();
+        ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);
+        SetFocus(update_action);
+    }
+    void tray_menu(){
+        POINT point{};GetCursorPos(&point);
+        const auto menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,1,L"Настройки");
+        if(available){
+            const auto label=L"Обновить до "+available->tag.substr(1);
+            AppendMenuW(menu,updates.busy()?MF_GRAYED:MF_STRING,4,label.c_str());
+        }
+        AppendMenuW(menu,MF_STRING,2,L"Отключить");
+        AppendMenuW(menu,MF_STRING,3,L"Выход и восстановление панели");
+        SetForegroundWindow(window);
+        const auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
+        DestroyMenu(menu);
+        switch(selected){
+        case 1: ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);break;
+        case 2: wanted=false;if(session)session->disable();break;
+        case 3: exit();break;
+        case 4: install_update();break;
+        }
     }
     void exit() {
         wanted=false;KillTimer(window,apply_timer);
@@ -135,9 +172,9 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     auto app=reinterpret_cast<App*>(GetWindowLongPtrW(window,GWLP_USERDATA));
     if(message==WM_NCCREATE){app=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);app->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(app));}
     if(!app)return DefWindowProcW(window,message,wparam,lparam);
-    if(message==app->taskbar_created && app->taskbar_created){app->tray(true);if(app->wanted){app->session.reset();app->enable_now();}return 0;}
+    if(message==app->taskbar_created && app->taskbar_created){app->tray(NIM_ADD);if(app->wanted){app->session.reset();app->enable_now();}return 0;}
     switch(message){
-    case WM_CREATE:app->create_controls();app->tray(true);return 0;
+    case WM_CREATE:app->create_controls();app->tray(NIM_ADD);return 0;
     case islands::status_message:app->update_status();return 0;
     case reload_message:app->reload_settings();return 0;
     case show_message:ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);return 0;
@@ -161,6 +198,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         if(wparam==apply_timer){KillTimer(window,apply_timer);if(app->session)app->session->send(islands::Command::apply,&app->settings);app->update_status();}
         else if(wparam==browser_timer)app->browser_status();
         else if(wparam==update_timer)app->finish_update();
+        else if(wparam==release_timer)app->check_for_updates();
         return 0;
     case WM_COMMAND:
         if(LOWORD(wparam)>=60 && LOWORD(wparam)<=64){
@@ -184,7 +222,8 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case 76:app->browser_error.clear();app->browser_status();return 0;
         case 80:app->prepare_browser_developer();return 0;
         case 81:app->show_browser_folder();return 0;
-        case 85:app->start_update();return 0;
+        case 85:if(app->available)app->install_update();else app->check_for_updates();return 0;
+        case 88:app->install_update();return 0;
         case 86:ShellExecuteW(window,L"open",L"https://github.com/miqonee/Stillbar/releases",nullptr,nullptr,SW_SHOWNORMAL);return 0;
         case 77:app->disable_browser();return 0;
         case preview_id:if(app->session)app->session->send(islands::Command::preview_media);return 0;
@@ -194,12 +233,13 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         break;
     case tray_message:
         if(lparam==WM_LBUTTONDBLCLK){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}
-        if(lparam==WM_RBUTTONUP){const auto menu=CreatePopupMenu();AppendMenuW(menu,MF_STRING,1,L"Настройки");AppendMenuW(menu,MF_STRING,2,L"Отключить");AppendMenuW(menu,MF_STRING,3,L"Выход и восстановление панели");POINT point{};GetCursorPos(&point);SetForegroundWindow(window);const auto selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);DestroyMenu(menu);if(selected==1){ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);}if(selected==2){app->wanted=false;if(app->session)app->session->disable();}if(selected==3)app->exit();}
+        if(lparam==WM_RBUTTONUP)app->tray_menu();
+        if(lparam==NIN_BALLOONUSERCLICK)app->show_updates();
         return 0;
     case WM_SETTINGCHANGE:app->theme();if(app->session)app->session->send(islands::Command::apply,&app->settings);return 0;
     case WM_DPICHANGED:{app->dpi=HIWORD(wparam);app->update_fonts();const auto bounds=reinterpret_cast<RECT*>(lparam);SetWindowPos(window,nullptr,bounds->left,bounds->top,bounds->right-bounds->left,bounds->bottom-bounds->top,SWP_NOZORDER|SWP_NOACTIVATE);app->layout(false);return 0;}
     case WM_CLOSE:ShowWindow(window,SW_HIDE);return 0;
-    case WM_DESTROY:if(app->background_brush)DeleteObject(app->background_brush);if(app->card_brush)DeleteObject(app->card_brush);if(app->symbols)DeleteObject(app->symbols);KillTimer(window,apply_timer);app->tray(false);app->session.reset();if(app->font)DeleteObject(app->font);if(app->title_font)DeleteObject(app->title_font);if(app->icon)DestroyIcon(app->icon);if(app->small_icon)DestroyIcon(app->small_icon);PostQuitMessage(0);return 0;
+    case WM_DESTROY:if(app->background_brush)DeleteObject(app->background_brush);if(app->card_brush)DeleteObject(app->card_brush);if(app->symbols)DeleteObject(app->symbols);KillTimer(window,apply_timer);app->tray(NIM_DELETE);app->session.reset();if(app->font)DeleteObject(app->font);if(app->title_font)DeleteObject(app->title_font);if(app->icon)DestroyIcon(app->icon);if(app->small_icon)DestroyIcon(app->small_icon);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(window,message,wparam,lparam);
 }
@@ -304,8 +344,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     if(!window)return 3;
     if(app.background){ShowWindow(window,SW_HIDE);app.enable_now();}else ShowWindow(window,show);
     if(argument==L"--updated-active")app.enable_now();
-    if(updated)SetWindowTextW(app.update_hint,L"Обновление установлено. Настройки сохранены.");
-    else if(!app.background)app.check_if_due();
+    if(updated){
+        const auto text=L"Установлена версия "+app.version_text()+L". Настройки сохранены.";
+        SetWindowTextW(app.update_hint,text.c_str());
+        SetTimer(window,release_timer,release_interval_ms,nullptr);
+    }else app.check_if_due();
     islands::updates::cleanup();
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){
         if(message.message==WM_LBUTTONDOWN || message.message==WM_RBUTTONDOWN)SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);

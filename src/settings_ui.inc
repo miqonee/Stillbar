@@ -5,9 +5,10 @@
     std::array<HWND,5> navigation{};
     HWND browser_label=nullptr,browser_hint=nullptr,browser_connect=nullptr,browser_check=nullptr,browser_disable=nullptr,browser_developer=nullptr;
     HWND browser_folder=nullptr,browser_steps=nullptr,browser_location=nullptr,browser_note=nullptr;
-    HWND update_hint=nullptr,update_action=nullptr,release_notes=nullptr;
+    HWND update_hint=nullptr,update_action=nullptr,release_notes=nullptr,quick_update=nullptr;
     islands::updates::Job updates;
     std::optional<islands::updates::Release> available;
+    std::wstring last_notified;
     std::wstring browser_error,browser_feedback;
     ULONGLONG browser_open_until=0;
     ULONGLONG browser_feedback_until=0;
@@ -49,6 +50,8 @@
         enable=control(L"BUTTON",L"Включить",BS_OWNERDRAW|WS_TABSTOP,enable_id,false);disable=control(L"BUTTON",L"Выключить",BS_OWNERDRAW|WS_TABSTOP,disable_id,false);
         const wchar_t* names[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры"};for(int index=0;index<5;++index)navigation[index]=control(L"BUTTON",names[index],BS_OWNERDRAW|WS_TABSTOP,60+index,false);
         control(L"BUTTON",L"Завершить работу",BS_OWNERDRAW|WS_TABSTOP,exit_id,false);
+        quick_update=control(L"BUTTON",L"",BS_OWNERDRAW|WS_TABSTOP,88,false);
+        ShowWindow(quick_update,SW_HIDE);
         WNDCLASSW type{};type.hInstance=instance;type.lpfnWndProc=page_proc;type.lpszClassName=L"Stillbar.SettingsPage";type.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&type);
         body=CreateWindowExW(WS_EX_CONTROLPARENT,type.lpszClassName,L"Параметры",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN|WS_VSCROLL,0,0,0,0,window,nullptr,instance,this);
         mode_label=control(L"STATIC",L"Режим панели",SS_LEFT,40);mode=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,mode_id);
@@ -81,7 +84,7 @@
         SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(autostart,BM_SETCHECK,islands::autostart_enabled()?BST_CHECKED:BST_UNCHECKED,0);
         for(auto child=GetWindow(body,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))SetWindowSubclass(child,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
         for(const auto item:navigation)SetWindowSubclass(item,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
-        for(const auto item:{enable,disable,GetDlgItem(window,exit_id)})SetWindowSubclass(item,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
+        for(const auto item:{enable,disable,quick_update,GetDlgItem(window,exit_id)})SetWindowSubclass(item,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
         theme();update_values();layout(true);SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);update_status();
     }
     void show(HWND handle,int x,int y,int width,int height){placements.push_back({handle,x,y,width,height});}
@@ -105,6 +108,8 @@
         move(body,side+12,100,pane_width,body_height);RECT content{};GetClientRect(body,&content);body_width=MulDiv(content.right,96,dpi);
         move(status,side+28,height-65,pane_width-52,40);move(close_hint,side+28,height-25,pane_width-52,20);
         for(int index=0;index<5;++index)move(navigation[index],12,106+index*48,side-24,42);move(GetDlgItem(window,exit_id),16,height-54,side-32,34);
+        move(quick_update,12,height-104,side-24,38);
+        ShowWindow(quick_update,available && page!=3 && height>=452?SW_SHOWNA:SW_HIDE);
         placements.clear();cards.clear();
         const wchar_t* titles[]{L"Панель задач",L"Островки",L"Карточка плеера",L"Программа",L"Браузеры"};const wchar_t* descriptions[]{L"Режим, размеры и движение панели",L"Общее или отдельное оформление островков",L"Внешний вид и живой предпросмотр",L"Запуск, версия и расположение программы",L"Дополнительная интеграция медиа"};SetWindowTextW(title_label,titles[page]);SetWindowTextW(subtitle,descriptions[page]);
         const bool islands=settings.mode==islands::AppearanceMode::islands;
@@ -164,25 +169,43 @@
     }
     ULONGLONG checked_at=0;
     void check_if_due(){
-        if(!available && (!checked_at || GetTickCount64()-checked_at>=3600000))start_update();
+        if(!checked_at || GetTickCount64()-checked_at>=release_interval_ms)check_for_updates();
     }
-    void start_update(){
-        if(updates.busy())return;
-        checked_at=GetTickCount64();
-        if(!SetTimer(window,update_timer,150,nullptr) || !updates.start(available)){
+    bool start_job(std::optional<islands::updates::Release> download){
+        if(updates.busy())return false;
+        if(!SetTimer(window,update_timer,150,nullptr) || !updates.start(std::move(download))){
             KillTimer(window,update_timer);
-            SetWindowTextW(update_hint,L"Не удалось начать проверку. Попробуйте ещё раз.");return;
+            SetWindowTextW(update_hint,L"Не удалось начать обновление. Попробуйте ещё раз.");return false;
         }
         EnableWindow(update_action,FALSE);
-        SetWindowTextW(update_action,available?L"Загрузка…":L"Проверяю…");
-        SetWindowTextW(update_hint,available?L"Скачиваю установщик и проверяю SHA-256…":L"Проверяю стабильные релизы на GitHub…");
+        EnableWindow(quick_update,FALSE);
+        return true;
+    }
+    void check_for_updates(){
+        if(updates.busy())return;
+        checked_at=GetTickCount64();
+        SetTimer(window,release_timer,release_interval_ms,nullptr);
+        // Automatic checks may discover a newer release, never download one.
+        if(!start_job(std::nullopt))return;
+        SetWindowTextW(update_action,L"Проверяю…");
+        SetWindowTextW(update_hint,L"Проверяю стабильные релизы на GitHub…");
+    }
+    void install_update(){
+        if(!available || updates.busy())return;
+        if(start_job(available)){
+            SetWindowTextW(update_action,L"Загрузка…");
+            SetWindowTextW(update_hint,L"Скачиваю установщик и проверяю SHA-256…");
+        }
+        show_updates();
     }
     void finish_update(){
         auto result=updates.take();
         if(!result)return;
         KillTimer(window,update_timer);
-        EnableWindow(update_action,TRUE);
         if(!result->installer.empty() && result->available){
+            SetWindowTextW(update_action,L"Установка…");
+            SetWindowTextW(update_hint,L"Подготавливаю перезапуск Stillbar. Настройки сохранятся.");
+            UpdateWindow(update_action);UpdateWindow(update_hint);
             const auto directory=std::filesystem::path(islands::program_path()).parent_path();
             const bool resume=wanted && session && session->phase()!=islands::Phase::failed;
             if(session && FAILED(session->stop())){
@@ -197,10 +220,16 @@
             }
         }
         available=std::move(result->available);
+        EnableWindow(update_action,TRUE);EnableWindow(quick_update,TRUE);
         const auto label=available?L"Обновить до "+available->tag.substr(1):std::wstring(L"Проверить обновления");
         SetWindowTextW(update_action,label.c_str());
+        SetWindowTextW(quick_update,label.c_str());
         SetWindowTextW(update_hint,result->message.c_str());
         SetWindowTextW(navigation[3],available?L"Программа •":L"Программа");
+        const bool notify=available && available->tag!=last_notified && (!IsWindowVisible(window) || IsIconic(window));
+        if(available)last_notified=available->tag;
+        tray(NIM_MODIFY,notify);
+        layout();
     }
     void browser_notice(std::wstring text){
         browser_feedback=std::move(text);browser_feedback_until=GetTickCount64()+5000;

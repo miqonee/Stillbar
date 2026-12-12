@@ -8,7 +8,7 @@
 2. Запустите установщик. Для Яндекс Браузера оставьте включённой подготовку Stillbar Media. Приложение, расширение и компонент связи входят в комплект.
 3. В Stillbar нажмите **Включить**. Для приложений и браузеров, передающих данные в медиасессии Windows, этого достаточно.
 
-Приложение устанавливается для текущего пользователя в `%LOCALAPPDATA%\Programs\Stillbar`. Ярлык появится в меню «Пуск». Права администратора не требуются. Текущие сборки без цифровой подписи.
+Приложение устанавливается для текущего пользователя в `%LOCALAPPDATA%\Programs\Stillbar`. Ярлык появится в меню «Пуск». Права администратора не требуются. С версии 0.7.2 GitHub Actions подписывает [сведения о происхождении файлов](https://github.com/miqonee/Stillbar/attestations). У EXE нет подписи Windows Authenticode, поэтому Windows может показать неизвестного издателя.
 
 Переносимый вариант — **Stillbar-win-x64.zip**. Распакуйте весь архив в доступную для записи папку и запустите `Stillbar.exe`. В разделе **Браузеры** нажмите **Подготовить подключение**, если нужен Яндекс. В архиве исходного кода GitHub готовых программ нет.
 
@@ -26,9 +26,11 @@
 
 ## Обновления
 
-В разделе **Программа** нажмите **Обновить до …**. Stillbar скачает установщик с GitHub, проверит его адрес, размер, SHA-256 и версию, заменит файлы в текущей папке и перезапустится. Если плеер был включён, программа включит его снова. Переносимая версия останется переносимой.
+Когда появится новая версия, нажмите **Обновить до …** в боковой панели Stillbar, разделе **Программа** или меню значка в трее. Stillbar скачает установщик с GitHub, проверит его адрес, размер, SHA-256 и версию, заменит файлы в текущей папке и перезапустится. Если плеер был включён, программа включит его снова. Переносимая версия останется переносимой.
 
-При открытии настроек Stillbar проверяет последний стабильный выпуск в GitHub Releases. При повторном открытии окна или раздела **Программа** автоматическая проверка выполняется не чаще раза в час. Можно нажать **Проверить обновления** вручную. Само обновление загружается только по нажатию на кнопку.
+Stillbar 0.7.2 и новее проверяет стабильные выпуски в GitHub Releases при запуске и раз в час, в том числе в трее. Нажатие на уведомление откроет раздел **Программа**. Само обновление загружается только по нажатию на кнопку.
+
+В версии 0.7.1 откройте **Программа → Проверить обновления**. В версии 0.7.0 и старше один раз установите новый выпуск вручную.
 
 Параметры хранятся в `settings.ini` рядом с программой. Обновление сохраняет этот файл. Если переезжаете со старой переносимой сборки в другую папку, закройте программу и при необходимости перенесите `settings.ini` вручную. Установленную версию можно удалить в разделе «Установленные приложения» Windows. Загруженное вручную расширение удаляется в Яндекс Браузере.
 
@@ -48,14 +50,20 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push the intended commit to GitHub, then push a new stable `vMAJOR.MINOR.PATCH` tag on that commit. For example, for the first release of this build use the following commands.
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.7.2 run
 
 ```powershell
-git tag v0.7.1
-git push origin v0.7.1
+git tag v0.7.3
+git push origin v0.7.3
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.
+
+The release job signs provenance for all three files using GitHub artifact attestations and verifies it against the workflow, tag and commit before publishing. No signing key is required. Anyone with GitHub CLI can independently verify a downloaded file.
+
+```powershell
+gh attestation verify Stillbar-Setup.exe --repo miqonee/Stillbar --signer-workflow miqonee/Stillbar/.github/workflows/build.yml
+```
 
 ## License
 

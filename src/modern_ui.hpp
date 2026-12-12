@@ -33,8 +33,8 @@ inline bool keyboard_focus(HWND window){return GetFocus()==window && !(SendMessa
 inline bool hovered(HWND window){POINT point{};RECT rect{};GetCursorPos(&point);ScreenToClient(window,&point);GetClientRect(window,&rect);return PtInRect(&rect,point)!=FALSE;}
 inline void button(DRAWITEMSTRUCT const& item,Palette const& palette,HFONT font,HFONT symbols,int page,int dpi){
     const auto px=[&](int value){return MulDiv(value,dpi,96);};const bool nav=item.CtlID>=60 && item.CtlID<=64,selected=nav && static_cast<int>(item.CtlID-60)==page;
-    const bool pressed=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0,primary=item.CtlID==10 || item.CtlID==57 || item.CtlID==75 || item.CtlID==85;
-    const bool sidebar=nav || item.CtlID==14;wchar_t parent_type[64]{};GetClassNameW(GetParent(item.hwndItem),parent_type,64);
+    const bool pressed=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0,primary=item.CtlID==10 || item.CtlID==57 || item.CtlID==75 || item.CtlID==85 || item.CtlID==88;
+    const bool sidebar=nav || item.CtlID==14 || item.CtlID==88;wchar_t parent_type[64]{};GetClassNameW(GetParent(item.hwndItem),parent_type,64);
     auto rect=item.rcItem;const auto background=sidebar?palette.sidebar:!wcscmp(parent_type,L"Stillbar.SettingsPage")?palette.card:palette.background;
     fill(item.hDC,rect,background);InflateRect(&rect,-px(1),-px(1));
     const auto base=nav?(selected?palette.selected:palette.sidebar):primary?palette.accent:palette.card;

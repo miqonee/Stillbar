@@ -64,28 +64,83 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     concurrency: stillbar-release
+    env:
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: Stillbar-win-x64
           path: artifacts
-      - name: Publish verified release
+      - name: Check release tag, version order and checksums
         working-directory: artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           sha256sum -c SHA256SUMS.txt
           target=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
           test "$target" = "$GITHUB_SHA"
-          latest=$(gh api "repos/$GH_REPO/releases" --jq '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // ""')
-          if [[ -n "$latest" && "$(printf '%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -1)" != "$RELEASE_TAG" ]]; then
-            echo "Refusing to supersede a newer release $latest" >&2
+          latest=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | sort -V | tail -1)
+          if [[ "$latest" = "$RELEASE_TAG" || "$(printf '%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -1)" != "$RELEASE_TAG" ]]; then
+            echo "The tag must be newer than $latest" >&2
             exit 1
           fi
+      - name: Attest the tested Windows files with GitHub
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: |
+            artifacts/Stillbar-Setup.exe
+            artifacts/Stillbar-win-x64.zip
+            artifacts/SHA256SUMS.txt
+      - name: Verify provenance before publishing
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for file in Stillbar-Setup.exe Stillbar-win-x64.zip SHA256SUMS.txt; do
+            gh attestation verify "$file" --repo "$GH_REPO" --bundle "$BUNDLE" \
+              --signer-workflow "$GH_REPO/.github/workflows/build.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+      - name: Publish verified release
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVENANCE: ${{ steps.attest.outputs.attestation-url }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')" = "$GITHUB_SHA"
+          printf '%s\n\n' \
+            '**Windows 11 x64** · Скачайте **Stillbar-Setup.exe** для установки или **Stillbar-win-x64.zip** для переносимой версии.' \
+            'В Stillbar 0.7.1 и новее откройте **Программа → Обновить**. Приложение сохранит настройки и перезапустится. Начиная с 0.7.2 кнопка обновления также появляется в боковой панели и в меню значка в трее.' \
+            'Stillbar Media входит в комплект. Инструкция для Яндекс Браузера находится в разделе **Браузеры**.' \
+            "[Происхождение файлов подтверждено GitHub]($PROVENANCE). Подпись Windows Authenticode отсутствует." \
+            > "$RUNNER_TEMP/notes.md"
           gh release create "$RELEASE_TAG" Stillbar-Setup.exe Stillbar-win-x64.zip SHA256SUMS.txt \
             --verify-tag --latest --title "Stillbar $RELEASE_TAG" --generate-notes \
-            --notes 'Windows 11 x64. Для установки запустите **Stillbar-Setup.exe**. Расширение Stillbar Media и компонент связи уже внутри. Для Яндекс Браузера следуйте инструкции в разделе «Браузеры». ZIP содержит переносимую версию. Обновления доступны в разделе «Программа». Сборка без цифровой подписи.'
+            --notes-file "$RUNNER_TEMP/notes.md"
+
+  published-update:
+    if: github.repository == 'miqonee/Stillbar' && needs.release.result == 'success'
+    needs: release
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Stillbar-win-x64
+          path: artifacts
+      - name: Update from the first public client through the live application UI
+        shell: pwsh
+        run: ./tests/published-update.ps1 -OutputDirectory artifacts -TargetVersion $env:GITHUB_REF_NAME.Substring(1)
