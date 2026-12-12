@@ -1,0 +1,93 @@
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$CleanRunner
+)
+$ErrorActionPreference='Stop'
+$artifacts=(Resolve-Path -LiteralPath $OutputDirectory).Path
+$installer=Join-Path $artifacts 'Stillbar-Setup.exe'
+$staging=Join-Path $artifacts 'Stillbar'
+$testDir=Join-Path $PSScriptRoot ('..\build\installer-test-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $testDir | Out-Null
+$testDir=(Resolve-Path -LiteralPath $testDir).Path
+$install=Join-Path $testDir 'Stillbar тест'
+$exe=Join-Path $install 'Stillbar.exe'
+$ini=Join-Path $install 'settings.ini'
+$custom=Join-Path $install 'keep-me.txt'
+$uninstaller=Join-Path $install 'Uninstall.exe'
+$uninstallKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Stillbar'
+$browserKey='HKCU:\Software\Chromium\NativeMessagingHosts\org.stillbar.media'
+function Invoke-StillbarSetup([string]$Options,[switch]$ExpectFailure){
+    $start=[Diagnostics.ProcessStartInfo]::new()
+    $start.FileName=$installer
+    $start.Arguments="/S $Options /D=$install"
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $process=[Diagnostics.Process]::Start($start)
+    if(!$process.WaitForExit(45000)){throw 'Setup timed out'}
+    if($ExpectFailure){
+        if($process.ExitCode -ne 12){throw "Rollback test failed with code $($process.ExitCode)"}
+    }elseif($process.ExitCode -ne 0){throw "Setup exited with code $($process.ExitCode)"}
+}
+function Assert-StillbarFiles {
+    foreach($file in Get-ChildItem -LiteralPath $staging -File -Recurse){
+        $target=Join-Path $install $file.FullName.Substring($staging.Length+1)
+        if((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw "Payload mismatch in $target"}
+    }
+    if((Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or !(Test-Path -LiteralPath $custom)){throw 'Unexpected settings change'}
+}
+New-Item -ItemType Directory -Path $install | Out-Null
+[IO.File]::WriteAllText($ini,"[Appearance]"+[Environment]::NewLine+"Radius=19")
+[IO.File]::WriteAllText($custom,'keep')
+$iniHash=(Get-FileHash -LiteralPath $ini).Hash
+if($CleanRunner){
+    if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+       (Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $browserKey)){
+        throw 'The full installation test needs a fresh GitHub-hosted runner.'
+    }
+    Invoke-StillbarSetup ''
+    Assert-StillbarFiles
+    if(!(Test-Path -LiteralPath $uninstaller) -or !(Test-Path -LiteralPath $browserKey) -or
+       !(Test-Path -LiteralPath "$env:LOCALAPPDATA\Stillbar\Browser\Extension\manifest.json")){
+       throw 'Missing uninstall or browser registration'
+    }
+}else{
+    [IO.File]::WriteAllText($exe,'previous')
+}
+Invoke-StillbarSetup '/UPDATE=inactive'
+Assert-StillbarFiles
+if(!$CleanRunner -and (Test-Path -LiteralPath $uninstaller)){throw 'Portable update installed an uninstaller'}
+$original=[IO.File]::ReadAllBytes($exe)
+[IO.File]::WriteAllText($exe,'previous version')
+$locked=[IO.File]::Open((Join-Path $install 'Stillbar.Core.dll'),'Open','Read','Read')
+try{
+    Invoke-StillbarSetup '/UPDATE=inactive' -ExpectFailure
+    if([IO.File]::ReadAllText($exe) -ne 'previous version'){throw 'Previous EXE was not restored'}
+}finally{$locked.Dispose()}
+[IO.File]::WriteAllBytes($exe,$original)
+Assert-StillbarFiles
+Invoke-StillbarSetup '/UPDATE=inactive'
+Assert-StillbarFiles
+Write-Output 'PASS: in-place update, locked DLL rollback, retry, custom files and settings'
+if($CleanRunner){
+    # Exercise the PID handoff on an isolated desktop. The player stays disabled.
+    $client=Start-Process -FilePath (Get-Process -Id $PID).Path -WindowStyle Hidden -PassThru `
+        -ArgumentList '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 2"'
+    Invoke-StillbarSetup "/UPDATE=inactive /WAITPID=$($client.Id)"
+    if(!$client.HasExited){throw 'Setup did not wait for the old process'}
+    $deadline=[DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $app=Get-Process -Name Stillbar -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+        if($app -and $app.MainWindowHandle){break}
+        Start-Sleep -Milliseconds 200
+    }while([DateTime]::UtcNow -lt $deadline)
+    if(!$app -or !$app.MainWindowHandle){throw 'Stillbar did not relaunch'}
+    Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait
+    if(!$app.WaitForExit(10000)){throw 'Relaunched app did not exit'}
+    Assert-StillbarFiles
+    Write-Output 'PASS: waited for old process, restarted the installed app with playback disabled'
+    $process=Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$install" -WindowStyle Hidden -Wait -PassThru
+    if($process.ExitCode -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstallKey) -or
+       (Test-Path -LiteralPath $browserKey) -or (Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or
+       !(Test-Path -LiteralPath $custom)){throw 'Uninstall test failed'}
+    Write-Output 'PASS: per-user install, integration and uninstall'
+}

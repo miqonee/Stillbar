@@ -33,7 +33,7 @@ inline bool keyboard_focus(HWND window){return GetFocus()==window && !(SendMessa
 inline bool hovered(HWND window){POINT point{};RECT rect{};GetCursorPos(&point);ScreenToClient(window,&point);GetClientRect(window,&rect);return PtInRect(&rect,point)!=FALSE;}
 inline void button(DRAWITEMSTRUCT const& item,Palette const& palette,HFONT font,HFONT symbols,int page,int dpi){
     const auto px=[&](int value){return MulDiv(value,dpi,96);};const bool nav=item.CtlID>=60 && item.CtlID<=64,selected=nav && static_cast<int>(item.CtlID-60)==page;
-    const bool pressed=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0,primary=item.CtlID==10 || item.CtlID==57;
+    const bool pressed=(item.itemState&ODS_SELECTED)!=0,disabled=(item.itemState&ODS_DISABLED)!=0,primary=item.CtlID==10 || item.CtlID==57 || item.CtlID==75 || item.CtlID==85;
     const bool sidebar=nav || item.CtlID==14;wchar_t parent_type[64]{};GetClassNameW(GetParent(item.hwndItem),parent_type,64);
     auto rect=item.rcItem;const auto background=sidebar?palette.sidebar:!wcscmp(parent_type,L"Stillbar.SettingsPage")?palette.card:palette.background;
     fill(item.hDC,rect,background);InflateRect(&rect,-px(1),-px(1));
@@ -65,7 +65,7 @@ inline void draw_control(HDC dc,HWND window,RECT rect,Palette const& palette){
     wchar_t caption[256]{},type[32]{};GetWindowTextW(window,caption,256);GetClassNameW(window,type,32);
     if(!_wcsicmp(type,TRACKBAR_CLASSW))slider(dc,window,rect,palette);
     else if(!_wcsicmp(type,L"Static")){
-        const int id=GetDlgCtrlID(window);if(id==52 || id==53 || id==56 || id==71 || id==74)SetTextColor(dc,palette.muted);
+        const int id=GetDlgCtrlID(window);if(id==52 || id==53 || id==56 || id==71 || id==74 || id==79 || id==83 || id==84)SetTextColor(dc,palette.muted);
         const auto style=GetWindowLongPtrW(window,GWL_STYLE)&SS_TYPEMASK;DrawTextW(dc,caption,-1,&rect,DT_NOPREFIX|DT_WORDBREAK|(style==SS_RIGHT?DT_RIGHT:style==SS_CENTER?DT_CENTER:DT_LEFT));
     }else if(!_wcsicmp(type,L"ComboBox")){
         rounded(dc,rect,px(5),palette.card,keyboard_focus(window)?palette.accent:palette.line);auto text=rect;text.left+=px(12);text.right-=px(32);DrawTextW(dc,caption,-1,&text,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);

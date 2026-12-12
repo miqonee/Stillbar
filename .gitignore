@@ -7,3 +7,5 @@ artifacts/
 *.res
 settings.ini
 .tools/
+artifacts-*/
+*.log

@@ -7,6 +7,7 @@
 #include "compatibility.hpp"
 #include "modern_ui.hpp"
 #include "browser_integration.hpp"
+#include "updates.hpp"
 #include <vector>
 #include <commctrl.h>
 #include <shellapi.h>
@@ -20,6 +21,7 @@ constexpr wchar_t window_class[]=L"Stillbar.Settings";
 constexpr UINT tray_message=WM_APP+32;
 constexpr UINT apply_timer=1;
 constexpr UINT browser_timer=2;
+constexpr UINT update_timer=3;
 constexpr UINT reload_message=WM_APP+33;
 constexpr UINT show_message=WM_APP+34;
 constexpr UINT enable_id=10,disable_id=11,advanced_id=12,autostart_id=13,exit_id=14,mode_id=15,compact_id=16,outline_id=17,tabs_id=18,popup_outline_id=19,visualizer_id=55,preview_id=57;
@@ -145,13 +147,27 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     case WM_EXITSIZEMOVE:app->save_window_size();return 0;
     case WM_GETMINMAXINFO:{const auto limits=reinterpret_cast<MINMAXINFO*>(lparam);RECT minimum{0,0,app->px(720),app->px(520)};AdjustWindowRectExForDpi(&minimum,WS_OVERLAPPEDWINDOW,FALSE,0,app->dpi);limits->ptMinTrackSize={minimum.right-minimum.left,minimum.bottom-minimum.top};return 0;}
     case WM_SIZE:if(app->body && wparam!=SIZE_MINIMIZED)app->layout(false);return 0;
-    case WM_SHOWWINDOW:if(!wparam)KillTimer(window,browser_timer);else if(app->body && app->page==4){SetTimer(window,browser_timer,2000,nullptr);app->browser_status();}return 0;
+    case WM_SHOWWINDOW:
+        if(!wparam)KillTimer(window,browser_timer);
+        else if(app->body){
+            app->check_if_due();
+            if(app->page==4){SetTimer(window,browser_timer,2000,nullptr);app->browser_status();}
+        }
+        return 0;
     case WM_MOUSEWHEEL:app->scroll_page(0,GET_WHEEL_DELTA_WPARAM(wparam));return 0;
     case WM_DRAWITEM:islands::modern::button(*reinterpret_cast<DRAWITEMSTRUCT*>(lparam),app->palette,app->font,app->symbols,app->page,app->dpi);return TRUE;
     case WM_HSCROLL:app->settings_changed();return 0;
-    case WM_TIMER:if(wparam==apply_timer){KillTimer(window,apply_timer);if(app->session)app->session->send(islands::Command::apply,&app->settings);app->update_status();}else if(wparam==browser_timer)app->browser_status();return 0;
+    case WM_TIMER:
+        if(wparam==apply_timer){KillTimer(window,apply_timer);if(app->session)app->session->send(islands::Command::apply,&app->settings);app->update_status();}
+        else if(wparam==browser_timer)app->browser_status();
+        else if(wparam==update_timer)app->finish_update();
+        return 0;
     case WM_COMMAND:
-        if(LOWORD(wparam)>=60 && LOWORD(wparam)<=64){app->page=LOWORD(wparam)-60;app->scroll=0;app->layout(false);return 0;}
+        if(LOWORD(wparam)>=60 && LOWORD(wparam)<=64){
+            app->page=LOWORD(wparam)-60;app->scroll=0;app->layout(false);
+            if(app->page==3)app->check_if_due();
+            return 0;
+        }
         switch(LOWORD(wparam)){
         case enable_id:app->enable_now();return 0;
         case disable_id:app->wanted=false;if(app->session)app->session->disable();return 0;
@@ -165,8 +181,11 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case 73:app->page=0;app->scroll=0;app->layout(false);SetFocus(app->mode);return 0;
         case 72:{const auto folder=std::filesystem::path(islands::program_path()).parent_path().wstring();ShellExecuteW(window,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);return 0;}
         case 75:app->prepare_browser();return 0;
-        case 76:app->browser_status();return 0;
+        case 76:app->browser_error.clear();app->browser_status();return 0;
         case 80:app->prepare_browser_developer();return 0;
+        case 81:app->show_browser_folder();return 0;
+        case 85:app->start_update();return 0;
+        case 86:ShellExecuteW(window,L"open",L"https://github.com/miqonee/Stillbar/releases",nullptr,nullptr,SW_SHOWNORMAL);return 0;
         case 77:app->disable_browser();return 0;
         case preview_id:if(app->session)app->session->send(islands::Command::preview_media);return 0;
         case autostart_id:{const bool checked=SendMessageW(app->autostart,BM_GETCHECK,0,0)==BST_CHECKED;const auto result=islands::set_autostart(checked);if(result!=ERROR_SUCCESS){app->local_error=HRESULT_FROM_WIN32(result);SendMessageW(app->autostart,BM_SETCHECK,islands::autostart_enabled()?BST_CHECKED:BST_UNCHECKED,0);app->update_status();}return 0;}
@@ -192,6 +211,21 @@ void console_line(std::wstring text) {
     const int bytes=WideCharToMultiByte(CP_UTF8,0,text.data(),static_cast<int>(text.size()),nullptr,0,nullptr,nullptr);std::string utf8(bytes,'\0');WideCharToMultiByte(CP_UTF8,0,text.data(),static_cast<int>(text.size()),utf8.data(),bytes,nullptr,nullptr);WriteFile(output,utf8.data(),bytes,&written,nullptr);
 }
 int command_line(const std::wstring& command) {
+    if(command==L"--prepare-browser" || command==L"--refresh-browser"){
+        const auto dir=std::filesystem::path(islands::program_path()).parent_path();
+        return static_cast<int>(islands::browser::configure(dir,command==L"--refresh-browser"));
+    }
+    if(command==L"--uninstall"){
+        const auto program=islands::program_path();
+        const auto removed=islands::browser::remove_owned(std::filesystem::path(program).parent_path());
+        if(removed!=ERROR_SUCCESS)return static_cast<int>(removed);
+        wchar_t run[32768]{};
+        DWORD bytes=sizeof(run);
+        if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"Stillbar",
+            RRF_RT_REG_SZ,nullptr,run,&bytes)==ERROR_SUCCESS && !_wcsicmp(run,(L"\""+program+L"\" --background").c_str()))
+            return static_cast<int>(islands::set_autostart(false));
+        return 0;
+    }
     islands::SharedState state;
     if(command==L"--sources"){
         if(FAILED(islands::existing_command(islands::Command::none,nullptr,&state)))return 2;
@@ -246,11 +280,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES|ICC_STANDARD_CLASSES|ICC_TAB_CLASSES};InitCommonControlsEx(&controls);
     int count=0;const auto arguments=CommandLineToArgvW(GetCommandLineW(),&count);const std::wstring argument=count>1?arguments[1]:L"";LocalFree(arguments);
-    if(const auto legacy=FindWindowW(L"TaskbarIslands.Settings",nullptr);legacy && (argument.empty() || argument==L"--background" || argument==L"--enable")){
+    const bool setup=argument==L"--browsers";
+    const bool updated=argument==L"--updated-active" || argument==L"--updated-inactive";
+    if(const auto legacy=FindWindowW(L"TaskbarIslands.Settings",nullptr);legacy && (argument.empty() || argument==L"--background" || argument==L"--enable" || setup || updated)){
         if(argument!=L"--background")MessageBoxW(nullptr,L"Сначала завершите предыдущую TaskbarIslands через «Завершить работу», затем запустите Stillbar.",L"Stillbar — переход на новую версию",MB_OK|MB_ICONINFORMATION);
         return 2;
     }
-    if(!argument.empty() && argument!=L"--background")return command_line(argument);
+    if(!argument.empty() && argument!=L"--background" && !setup && !updated)return command_line(argument);
     if(const auto existing=FindWindowW(window_class,nullptr)){
         DWORD running_id=0;GetWindowThreadProcessId(existing,&running_id);const auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,running_id);
         wchar_t running_path[32768]{};DWORD length=ARRAYSIZE(running_path);bool mismatch=false;
@@ -258,13 +294,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         if(mismatch){
             if(argument!=L"--background"){const auto message=L"Уже запущена другая версия Stillbar:\n"+std::wstring(running_path)+L"\n\nЗавершите её через «Завершить работу», затем запустите новый комплект ещё раз.";MessageBoxW(nullptr,message.c_str(),L"Stillbar — другая версия",MB_OK|MB_ICONINFORMATION);ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 2;
         }
-        if(argument==L"--background")PostMessageW(existing,WM_COMMAND,enable_id,0);else{ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;
+        if(argument==L"--background")PostMessageW(existing,WM_COMMAND,enable_id,0);else{if(setup)PostMessageW(existing,WM_COMMAND,64,0);ShowWindow(existing,SW_RESTORE);SetForegroundWindow(existing);}return 0;
     }
     App app;app.background=argument==L"--background";app.taskbar_created=RegisterWindowMessageW(L"TaskbarCreated");
+    if(setup)app.page=4;
+    if(updated){app.page=3;app.checked_at=GetTickCount64();}
     WNDCLASSW type{};type.lpfnWndProc=window_proc;type.hInstance=instance;type.lpszClassName=window_class;type.hCursor=LoadCursorW(nullptr,IDC_ARROW);type.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(IDI_STILLBAR));type.hbrBackground=reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);RegisterClassW(&type);
     const auto window=CreateWindowExW(0,window_class,L"Stillbar — настройки",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,680,620,nullptr,nullptr,instance,&app);
     if(!window)return 3;
     if(app.background){ShowWindow(window,SW_HIDE);app.enable_now();}else ShowWindow(window,show);
+    if(argument==L"--updated-active")app.enable_now();
+    if(updated)SetWindowTextW(app.update_hint,L"Обновление установлено. Настройки сохранены.");
+    else if(!app.background)app.check_if_due();
+    islands::updates::cleanup();
     MSG message{};while(GetMessageW(&message,nullptr,0,0)>0){
         if(message.message==WM_LBUTTONDOWN || message.message==WM_RBUTTONDOWN)SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
         else if(message.message==WM_KEYDOWN)SendMessageW(window,WM_CHANGEUISTATE,MAKEWPARAM(UIS_CLEAR,UISF_HIDEFOCUS),0);

@@ -1,29 +1,62 @@
 # Stillbar
 
-Stillbar is a Windows 11 taskbar application with a media player and optional island-style taskbar appearance. [Stillbar Media](https://github.com/miqonee/Stillbar-Media) is the companion browser extension.
+Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
-## Status
+## Установка
 
-Stillbar 0.7.0 is a pre-release. The browser extension has been submitted to Opera Add-ons. Its store installation flow and the store extension ID have not been verified end to end. Browser-independent media sources use Windows media sessions.
+1. В [GitHub Releases](https://github.com/miqonee/Stillbar/releases) откройте последний стабильный выпуск и скачайте **Stillbar-Setup.exe**. Если запущена старая версия, нажмите в ней **Завершить работу**.
+2. Запустите установщик. Для Яндекс Браузера оставьте включённой подготовку Stillbar Media. Приложение, расширение и компонент связи входят в комплект.
+3. В Stillbar нажмите **Включить**. Для приложений и браузеров, передающих данные в медиасессии Windows, этого достаточно.
 
-## Build
+Приложение устанавливается для текущего пользователя в `%LOCALAPPDATA%\Programs\Stillbar`. Ярлык появится в меню «Пуск». Права администратора не требуются. Текущие сборки без цифровой подписи.
 
-Windows 11 x64, Visual Studio 2022 C++ Build Tools and Windows SDK 26100 are required.
+Переносимый вариант — **Stillbar-win-x64.zip**. Распакуйте весь архив в доступную для записи папку и запустите `Stillbar.exe`. В разделе **Браузеры** нажмите **Подготовить подключение**, если нужен Яндекс. В архиве исходного кода GitHub готовых программ нет.
+
+## Яндекс Браузер
+
+Пока расширение проходит модерацию, доступна установка из папки в режиме разработчика.
+
+1. В разделе **Браузеры** скопируйте адрес `browser://extensions`. Вставьте его в адресную строку Яндекса и нажмите Enter.
+2. В Stillbar нажмите **Скопировать путь**. В браузере включите **Режим разработчика**, нажмите **Загрузить распакованное расширение** и вставьте путь в поле выбора папки. Постоянный путь — `%LOCALAPPDATA%\Stillbar\Browser\Extension`.
+3. Обновите вкладку с музыкой или видео и включите воспроизведение. Статус **Подключено** появляется после ответа расширения.
+
+Если Stillbar Media уже загружено из этой папки, повторное добавление не требуется. После замены файлов можно перезагрузить расширение в Яндексе. Браузер может отключить тестовое расширение при перезапуске. В таком случае включите его снова.
+
+[Stillbar Media](https://github.com/miqonee/Stillbar-Media) передаёт данные о воспроизведении локально через Native Messaging. Обложки могут загружаться по ссылкам с медиасайта. Для связи с Яндексом приложение регистрирует `org.stillbar.media` для текущего пользователя. Интеграцию можно отключить в разделе **Браузеры**.
+
+## Обновления
+
+В разделе **Программа** нажмите **Обновить до …**. Stillbar скачает установщик с GitHub, проверит его адрес, размер, SHA-256 и версию, заменит файлы в текущей папке и перезапустится. Если плеер был включён, программа включит его снова. Переносимая версия останется переносимой.
+
+При открытии настроек Stillbar проверяет последний стабильный выпуск в GitHub Releases. При повторном открытии окна или раздела **Программа** автоматическая проверка выполняется не чаще раза в час. Можно нажать **Проверить обновления** вручную. Само обновление загружается только по нажатию на кнопку.
+
+Параметры хранятся в `settings.ini` рядом с программой. Обновление сохраняет этот файл. Если переезжаете со старой переносимой сборки в другую папку, закройте программу и при необходимости перенесите `settings.ini` вручную. Установленную версию можно удалить в разделе «Установленные приложения» Windows. Загруженное вручную расширение удаляется в Яндекс Браузере.
+
+## Build and test
+
+Use Windows 11 x64, PowerShell 7, Visual Studio 2022 C++ Build Tools, Windows SDK 26100 and NSIS 3.10. Place NSIS on PATH, install it in its default folder, or pass `-MakeNSIS` to the package script.
 
 ```powershell
-.\build.ps1
+./build.ps1
+$build = Get-ChildItem dist -Directory | Sort-Object Name -Descending | Select-Object -First 1
+./package.ps1 -BuildDirectory $build.FullName -OutputDirectory artifacts
+./test.ps1 -OutputDirectory artifacts
+./tests/installer.ps1 -OutputDirectory artifacts
 ```
 
-The script writes a timestamped directory under `dist`. Run `Stillbar.exe` from that directory. Keep the executable, `Stillbar.Core.dll`, `Stillbar.BrowserHost.exe` and `browser-extension` together. Settings are stored in `settings.ini` beside the application.
+Use a fresh output directory for each package. The installer test uses a disposable portable copy. The full install/uninstall test runs on a fresh GitHub-hosted runner. The main repository pins the unpacked browser extension in `browser-extension/`. Keep its public key and the allowed native origin in sync. Never include signing keys or profile files.
 
-`browser-extension/` is a pinned developer-mode snapshot needed by the current app's test setup. The extension's source of record and store package live in [Stillbar Media](https://github.com/miqonee/Stillbar-Media). The snapshot contains a public test key for a stable developer ID; it contains no private signing key.
+## Publish a release
 
-## Releases
+Push the intended commit to GitHub, then push a new stable `vMAJOR.MINOR.PATCH` tag on that commit. For example, for the first release of this build use the following commands.
 
-GitHub Actions builds the app on pushes and pull requests and retains a ZIP as a workflow artifact. Pushing a tag such as `v0.7.0` that exactly matches `STILLBAR_VERSION_STRING` in `src/version.hpp` creates a **draft** GitHub release with the ZIP and SHA-256 file attached. The owner can inspect and publish the draft. The application does not yet check for or install updates automatically.
+```powershell
+git tag v0.7.1
+git push origin v0.7.1
+```
 
-The build ZIP is an unsigned pre-release application. It does not include user settings or logs. For the store integration, the actual published extension URL and installed ID must be verified and configured before creating a release that advertises one-click installation.
+GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE)
