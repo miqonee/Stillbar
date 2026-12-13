@@ -103,7 +103,9 @@ inline void select_clock(Settings& s,bool enabled){
         b.player=current.player;b.apps=current.apps;
         s.mode=AppearanceMode::islands;
     }
-    if(!enabled && (b.tray==contextual || b.tray==side_clock))b.tray=pinned;
+    if(!enabled && !conditional_tray(b) && (b.tray==contextual || b.tray==side_clock)){
+        b.tray=pinned;b.tray_maximized_only=0;
+    }
     set_minimal_clock(b,enabled);
 }
 }

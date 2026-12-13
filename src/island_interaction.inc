@@ -487,6 +487,7 @@
         const Number rules[]{b.player,b.apps,b.tray};
         const bool conditions[]{latest_snapshot_.playing,!maximized,false};
         const bool tray_focus=focus && !popup && has_focus(tray_);
+        const bool keep_tray=keep_tray_visible(b,maximized,full);
         const bool hold=interaction.hold(groups_[1].gate.visible) || popup || flash || alert ||
                         force_until_>now || returning || tray_focus || tray_overflow;
         if(group && !full)groups_[1].gate.update(hold || shared_hover,hold,now,b);
@@ -518,9 +519,9 @@
             // Even in grouped mode the clock has its own expanded state.
             const bool shared_gate=group && !time_only;
             if(peek){
-                g.gate.visible=peek_.update(side_over,local_hold || dragging,tray_focus || tray_overflow,full,now,b);
+                g.gate.visible=peek_.update(side_over,local_hold || dragging,keep_tray || tray_focus || tray_overflow,full,now,b);
             }else if(!shared_gate){
-                const bool fixed=!auto_hide && !time_only;
+                const bool fixed=(!auto_hide && !time_only) || (i==2 && keep_tray);
                 const auto want=wants_open(time_only?automatic:rules[i],wake,local_hold,conditions[i]);
                 g.gate.update(fixed || want,fixed || local_hold,now,b);
             }

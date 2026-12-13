@@ -196,6 +196,30 @@ static void compact_layout(){
     assert(!peek.update(false,false,false,true,1400,edges) && !peek.gate.visible);
     auto plain_tray=edges;plain_tray.tray=side;
     assert(!minimal_clock(plain_tray) && interaction_changed(edges,plain_tray));
+    for(auto mode:{automatic,contextual,side,side_clock}){
+        auto policy=edges;
+        select_tray(policy,mode,true);
+        assert(conditional_tray(policy) && policy.tray==mode && keep_tray_visible(policy,false,false));
+        assert(!keep_tray_visible(policy,true,false) && !keep_tray_visible(policy,false,true));
+        assert(slide_side(policy,2)==(mode==side || mode==side_clock));
+        assert(minimal_clock(policy)==(mode==contextual || mode==side_clock));
+        policy.hide=together;assert(!conditional_tray(policy));policy.hide=separate;
+        policy.profile=music;assert(!conditional_tray(resolve(policy,false)));
+        policy.profile=work;assert(!conditional_tray(resolve(policy,false)));
+        select_tray(policy,mode,false);assert(!keep_tray_visible(policy,false,false) && policy.tray==mode);
+    }
+    select_tray(edges,side_clock,true);
+    ClockPeek conditional;
+    const auto step=[&](bool maximized,bool hover,std::uint64_t now){
+        return conditional.update(hover,false,keep_tray_visible(edges,maximized,false),false,now,edges);
+    };
+    assert(step(false,false,0)); // Full tray while the window is restored.
+    assert(step(true,false,10) && !step(true,false,290));
+    assert(!step(true,true,300) && !step(true,true,350) && conditional.gate.visible);
+    conditional.tap();assert(step(true,true,360));
+    assert(step(true,false,400) && !step(true,false,680));
+    assert(step(false,false,690));
+    select_tray(edges,pinned,true);assert(edges.tray==automatic && conditional_tray(edges));
     // A layout change needs no free slot to the left of the apps.
     const Bounds apps{566,548},free{76,470};
     assert(notice_bounds(1706,apps,{},true).mid()==apps.mid());

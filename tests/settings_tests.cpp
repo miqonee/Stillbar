@@ -146,6 +146,7 @@ int main(){
     assert(WritePrivateProfileStringW(L"Appearance",L"Radius",L"21",path));
     auto s=load_settings(path);
     assert(s.battery_background==1);
+    assert(!s.behavior.tray_maximized_only);
     assert(s.behavior.magnet_level==effect_standard && s.behavior.glint_level==effect_standard);
     assert(WritePrivateProfileStringW(L"Behavior",L"Magnet",L"1",path));
     const auto legacy=load_settings(path).behavior;
@@ -161,14 +162,21 @@ int main(){
     s.behavior.widget_effect=widget_particles;
     assert(s.radius==21 && s.behavior.hide==stationary && s.mode==AppearanceMode::player_only);
     s.behavior.hide=separate;s.behavior.theme=glass;s.behavior.spectrum=2;
-    s.behavior.tray=side_clock;s.behavior.player=side;s.behavior.clock=1;
+    select_tray(s.behavior,side_clock,true);s.behavior.player=side;
+    select_clock(s,false);assert(conditional_tray(s.behavior) && s.behavior.tray==side);
     select_clock(s,true);assert(s.behavior.tray==side_clock);
+    select_hide(s,together);assert(!conditional_tray(s.behavior));
+    select_hide(s,separate);assert(conditional_tray(s.behavior) && s.behavior.tray==side_clock);
     s.behavior.alpha=95;s.behavior.thickness=0;s.behavior.duration=480;
     wcscpy_s(s.rules,L"editor.exe=2;player.exe=3");wcscpy_s(s.preferred,L"Player.Test");
     wcscpy_s(s.displays[0].device,L"DISPLAY1");s.displays[0].profile=gaming+1;
     wcscpy_s(s.player_device,L"DISPLAY1");
     assert(save_settings(s,path));
     auto reloaded=load_settings(path);
+    assert(conditional_tray(reloaded.behavior) && edge_clock(reloaded.behavior));
+    assert(WritePrivateProfileStringW(L"Behavior",L"TrayMaximizedOnly",L"2",path));
+    assert(!load_settings(path).behavior.tray_maximized_only);
+    assert(WritePrivateProfileStringW(L"Behavior",L"TrayMaximizedOnly",L"1",path));
     assert(reloaded.behavior==s.behavior && !wcscmp(reloaded.rules,s.rules));
     assert(!wcscmp(reloaded.preferred,s.preferred) && !wcscmp(reloaded.player_device,s.player_device));
     auto game=appearance(reloaded,L"DISPLAY1");
@@ -179,6 +187,7 @@ int main(){
     assert(appearance(reloaded,L"DISPLAY1").behavior.hide==edge);
     assert(save_settings(reloaded,theme,true));
     auto imported=load_settings(theme,true);
+    assert(!imported.behavior.tray_maximized_only);
     assert(!imported.behavior.dock);
     assert(imported.behavior.magnet && imported.behavior.magnet_level==effect_minimum);
     assert(!imported.behavior.glint && imported.behavior.glint_level==effect_maximum);

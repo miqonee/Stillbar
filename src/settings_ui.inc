@@ -489,9 +489,10 @@
         reload_settings();layout(true);
         SetWindowTextW(settings_note,L"Настройки импортированы.");
     }
-    void reveal_control(HWND target){
+    void reveal_control(HWND target,int visible_height=0){
         const auto found=std::find_if(placements.begin(),placements.end(),[&](const Placement& item){return item.window==target;});if(found==placements.end())return;
-        int value=scroll;if(found->y<scroll+10)value=found->y-10;else if(found->y+found->height>scroll+body_height-10)value=found->y+found->height-body_height+10;
+        const int bottom=found->y+(visible_height?visible_height:found->height);
+        int value=scroll;if(found->y<scroll+10)value=found->y-10;else if(bottom>scroll+body_height-10)value=bottom-body_height+10;
         value=std::clamp(value,0,std::max(0,extent-body_height));if(value!=scroll){scroll=value;SetScrollPos(body,SB_VERT,scroll,TRUE);place_content();}
     }
     void paint(HWND target,bool content){

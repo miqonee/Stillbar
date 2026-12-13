@@ -52,12 +52,12 @@ inline bool side_hover(unsigned index,double x,double width,Bounds slot,bool vis
 struct ClockPeek {
     Gate gate{false};
     bool expanded=false;
-    bool update(bool hover,bool keep,bool focused,bool full,std::uint64_t now,const Behavior& b){
-        const bool forced=focused || (gate.visible && keep);
+    bool update(bool hover,bool keep,bool expand,bool full,std::uint64_t now,const Behavior& b){
+        const bool forced=expand || (gate.visible && keep);
         if(full)gate={false};
         else gate.update(hover || forced,forced,now,b);
         if(!gate.visible)expanded=false;
-        else if(focused)expanded=true;
+        else if(expand)expanded=true;
         return expanded;
     }
     void tap(){if(gate.visible)expanded=true;}

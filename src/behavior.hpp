@@ -41,6 +41,7 @@ struct Behavior {
     Number left=0, center=50, right=0;
     Number clock=0, devices=no_devices, primary_only=0, widget_effect=widget_off, dock=0;
     Number magnet_level=effect_standard, glint_level=effect_standard;
+    Number tray_maximized_only=0;
     bool operator==(const Behavior&) const = default;
 };
 // One set of limits for the editor, settings files and shared memory.
@@ -64,18 +65,20 @@ inline constexpr Field fields[]{
     {L"Right",&Behavior::right,100}, {L"MinimalClock",&Behavior::clock,1},
     {L"DeviceBattery",&Behavior::devices,all_devices}, {L"PrimaryOnly",&Behavior::primary_only,1},
     {L"WidgetEffect",&Behavior::widget_effect,widget_particles}, {L"WindowsBehindIslands",&Behavior::dock,1},
-    {L"MagnetLevel",&Behavior::magnet_level,effect_maximum}, {L"GlintLevel",&Behavior::glint_level,effect_maximum}
+    {L"MagnetLevel",&Behavior::magnet_level,effect_maximum}, {L"GlintLevel",&Behavior::glint_level,effect_maximum},
+    {L"TrayMaximizedOnly",&Behavior::tray_maximized_only,1}
 };
 inline void validate(Behavior& b) {
     for(const auto& f:fields) if(b.*f.member<f.low || b.*f.member>f.high)b.*f.member=Behavior{}.*f.member;
+    if(b.tray==pinned)b.tray_maximized_only=0;
 }
 inline Behavior resolve(Behavior b, bool battery) {
     validate(b);
     const bool use_edge=b.hide==edge;
     switch(b.profile){
     case minimal: b.hide=together;break;
-    case work: b.hide=separate;b.player=automatic;b.apps=pinned;b.tray=contextual;break;
-    case music: b.hide=separate;b.player=pinned;b.apps=automatic;b.tray=automatic;b.tint=1;b.mini=0;break;
+    case work: b.hide=separate;b.player=automatic;b.apps=pinned;b.tray=contextual;b.tray_maximized_only=0;break;
+    case music: b.hide=separate;b.player=pinned;b.apps=automatic;b.tray=automatic;b.tray_maximized_only=0;b.tint=1;b.mini=0;break;
     case gaming: b.hide=together;b.thickness=0;b.alerts=b.announce=b.clock=b.devices=0;break;
     case presentation: b.announce=b.alerts=b.lyrics=b.tint=b.progress=b.devices=b.widget_effect=0;break;
     default:break;
@@ -88,6 +91,18 @@ inline Behavior resolve(Behavior b, bool battery) {
 // The original 0.8.0 "leave clock" tray policy remains authoritative when
 // individual auto-hide is active. The independent setting also works on Windows' bar.
 inline bool edge_clock(const Behavior& b){return b.hide==separate && b.tray==side_clock;}
+// Keep the reveal gesture in Tray so switching the condition on preserves it.
+inline bool conditional_tray(const Behavior& b){
+    return b.hide==separate && b.tray_maximized_only && b.tray!=pinned;
+}
+inline bool keep_tray_visible(const Behavior& b,bool maximized,bool full){
+    return conditional_tray(b) && !maximized && !full;
+}
+inline void select_tray(Behavior& b,Number mode,bool conditional){
+    b.tray=conditional && mode==pinned?automatic:mode;
+    b.tray_maximized_only=conditional;
+    b.clock=b.tray==contextual || b.tray==side_clock;
+}
 inline bool slide_side(const Behavior& b,unsigned index){
     return b.hide==separate && ((index==0 && b.player==side) || (index==2 && (b.tray==side || b.tray==side_clock)));
 }
@@ -95,6 +110,11 @@ inline bool minimal_clock(const Behavior& b) {
     return b.hide==separate?(b.tray==contextual || edge_clock(b)):b.clock!=0;
 }
 inline void set_minimal_clock(Behavior& b,bool enabled) {
+    if(conditional_tray(b)){
+        const bool right=slide_side(b,2);
+        select_tray(b,enabled?(right?side_clock:contextual):(right?side:automatic),true);
+        return;
+    }
     b.clock=enabled;
     if(b.hide==separate && !(enabled && edge_clock(b)))b.tray=enabled?contextual:pinned;
 }

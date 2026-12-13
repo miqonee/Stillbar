@@ -10,6 +10,7 @@
     };
     std::vector<SettingRow> rows;
     HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr,primary_only=nullptr;
+    HWND tray_mode_label=nullptr,tray_mode=nullptr;
     std::array<HWND,8> monitor_controls{};
     std::vector<std::wstring> monitors;
     std::vector<std::wstring> monitor_labels,player_choices;
@@ -18,6 +19,8 @@
     int drag_index=-1;
     static constexpr int demo_id=490;
     static constexpr int magnet_level_id=520,glint_level_id=521;
+    static constexpr int tray_mode_id=522,tray_mode_label_id=523;
+    static constexpr islands::Number tray_condition=islands::side_clock+1;
     static constexpr int rule_id=491,screen_id=492,primary_id=493,display_first=500;
     enum Action { import_theme=510,export_theme,pin_source,forget_source,sleep_action,lyrics_folder,reset_positions=517 };
 
@@ -68,7 +71,12 @@
         add_row(5,L"Автоскрытие",&B::hide,R::choice,{L"Выключено",L"Вместе · одна полоска",L"По отдельности",L"Окна до края · все экраны"});
         add_row(5,L"Плеер",&B::player,R::choice,{L"Всегда виден",L"Автоскрытие",L"Виден во время воспроизведения",L"Выезжать слева"});
         add_row(5,L"Приложения",&B::apps,R::choice,{L"Всегда видны",L"Автоскрытие",L"Скрывать при развёрнутом окне"});
-        add_row(5,L"Системный трей",&B::tray,R::choice,{L"Всегда виден",L"Автоскрытие",L"Оставить часы",L"Выезжать справа",L"Часы справа · трей по нажатию"});
+        add_row(5,L"Системный трей",&B::tray,R::choice,{L"Всегда виден",L"Автоскрытие",L"Оставить часы",
+            L"Выезжать справа",L"Часы справа · трей по нажатию",L"Скрывать при развёрнутом окне"});
+        tray_mode_label=control(L"STATIC",L"Режим показа трея",SS_LEFT,tray_mode_label_id);
+        tray_mode=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,tray_mode_id);
+        for(auto label:{L"Показывать снизу",L"Оставить часы",L"Выезжать справа",L"Часы справа · трей по нажатию"})
+            option_item(tray_mode,label);
         add_row(5,L"Движение",&B::motion,R::choice,{L"Опускание",L"Сжатие",L"Растворение"});
         add_row(5,L"Задержка скрытия",&B::delay,R::range);add_row(5,L"Задержка показа",&B::reveal,R::range);
         add_row(5,L"Длительность движения",&B::duration,R::range);
@@ -172,8 +180,10 @@
         SendMessageW(dock_toggle,BM_SETCHECK,settings.behavior.dock?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(battery_mode,CB_SETCURSEL,settings.behavior.devices,0);
         SendMessageW(battery_background,BM_SETCHECK,settings.battery_background?BST_CHECKED:BST_UNCHECKED,0);
+        const bool conditional=islands::conditional_tray(settings.behavior);
+        SendMessageW(tray_mode,CB_SETCURSEL,conditional?settings.behavior.tray-islands::automatic:0,0);
         for(const auto& row:rows)if(row.field){
-            const auto value=settings.behavior.*row.field;
+            const auto value=conditional && row.field==&islands::Behavior::tray?tray_condition:settings.behavior.*row.field;
             if(row.strength){
                 SendMessageW(row.strength,CB_SETCURSEL,settings.behavior.*row.level,0);
                 EnableWindow(row.strength,value!=0);
@@ -195,7 +205,9 @@
     void layout_options(){
         if(page==5 || page==6 || page==7){
             card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
-            SetWindowTextW(page_hint,page==5?(islands::edge_clock(settings.behavior)?
+            SetWindowTextW(page_hint,page==5?(islands::conditional_tray(settings.behavior)?
+                L"Пока окно не развёрнуто, трей виден полностью. При разворачивании действует выбранный режим показа.":
+                islands::edge_clock(settings.behavior)?
                 L"Наведите на правый край внизу экрана, затем нажмите на часы, чтобы раскрыть трей.":
                 L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows."):
                 page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Наведите на значки или перетащите островки ближе. Нажмите на макет, чтобы повторить эффекты.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
@@ -232,9 +244,14 @@
             if((row.field==&islands::Behavior::apps || row.field==&islands::Behavior::player || row.field==&islands::Behavior::tray) && settings.behavior.hide!=islands::separate)continue;
             if(page==5 && settings.behavior.hide==islands::edge && (row.kind==SettingRow::range || row.field==&islands::Behavior::motion) &&
                 row.field!=&islands::Behavior::length && row.field!=&islands::Behavior::alpha && row.field!=&islands::Behavior::thickness)continue;
-            const int height=row.label?82:54;card(extent,height);
+            const bool nested=row.field==&islands::Behavior::tray && islands::conditional_tray(settings.behavior);
+            const int height=nested?150:row.label?82:54;card(extent,height);
             if(row.label)show(row.label,24,extent+10,body_width-62,22);
             show(row.editor,24,extent+(row.label?36:11),body_width-62,row.kind==SettingRow::choice?220:32);
+            if(nested){
+                show(tray_mode_label,40,extent+78,body_width-78,22);
+                show(tray_mode,40,extent+104,body_width-78,160);
+            }
             extent+=height+10;
         }
     }
@@ -246,6 +263,12 @@
     }
     bool options_command(int id,int event){
         if(loading_options)return false;
+        if(id==tray_mode_id && event==CBN_SELCHANGE && islands::conditional_tray(settings.behavior)){
+            const auto index=SendMessageW(tray_mode,CB_GETCURSEL,0,0);
+            if(index<0 || index>islands::side_clock-islands::automatic)return false;
+            islands::select_tray(settings.behavior,static_cast<islands::Number>(index)+islands::automatic,true);
+            load_options();return true;
+        }
         if((id==magnet_level_id || id==glint_level_id) && event==CBN_SELCHANGE){
             for(const auto& row:rows)if(row.strength && GetDlgCtrlID(row.strength)==id){
                 const auto level=SendMessageW(row.strength,CB_GETCURSEL,0,0);
@@ -290,11 +313,17 @@
             if(row.field==&islands::Behavior::hide){
                 islands::select_hide(settings,n);load_options();layout();return true;
             }
+            if(row.field==&islands::Behavior::tray){
+                if(n>tray_condition)return false;
+                const bool conditional=n==tray_condition;
+                islands::select_tray(settings.behavior,conditional?value:n,conditional);
+                load_options();layout();
+                if(conditional)reveal_control(tray_mode,34);
+                return true;
+            }
             value=n;
             if(row.field==&islands::Behavior::profile){
                 load_options();layout();
-            }else if(row.field==&islands::Behavior::tray){
-                settings.behavior.clock=n==islands::contextual || n==islands::side_clock;load_options();layout();
             }
         }else if(row.kind==SettingRow::flag && event==BN_CLICKED){
             value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
