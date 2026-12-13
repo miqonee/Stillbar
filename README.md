@@ -9,6 +9,8 @@
 - В списке экранов видны расположение, разрешение, масштаб и имя устройства. Выбор **Основной монитор Windows** следует за системным назначением основного экрана.
 - При смене монитора Stillbar обновляет панели в текущем подключении к Проводнику. Если основная панель ещё загружается, плеер не переезжает на первый доступный экран.
 
+**Перед обновлением** дождитесь завершения копирования файлов. При замене работающей версии Проводник может перезапуститься. Если Windows отклонила подключение XAML, закройте Stillbar, перезапустите Проводник через диспетчер задач и снова запустите Stillbar.
+
 ## Новое в 0.8.3
 
 - **Автозапуск** дожидается панели задач при входе в Windows. Галочка в разделе **Программа** проверяет путь к текущей копии Stillbar и параметры запуска. Если перенесли папку, включите автозапуск из новой копии.
@@ -96,11 +98,11 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.1 run
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.3 run
 
 ```powershell
-git tag v0.8.3
-git push origin v0.8.3
+git tag v0.8.4
+git push origin v0.8.4
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.
