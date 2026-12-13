@@ -23,6 +23,7 @@
 #include "device_query.hpp"
 #include "edge.hpp"
 #include "panel_layout.hpp"
+#include "widget_light.hpp"
 
 namespace {
 constexpr wchar_t window_class[]=L"Stillbar.Settings";

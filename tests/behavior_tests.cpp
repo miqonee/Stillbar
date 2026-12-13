@@ -3,6 +3,7 @@
 #include "media_timeline.hpp"
 #include "media_observation.hpp"
 #include "panel_layout.hpp"
+#include "widget_light.hpp"
 #include "device_battery.hpp"
 #include "logitech_battery.hpp"
 #include <cassert>
@@ -12,7 +13,40 @@
 
 using namespace islands;
 
+static void widget_light(){
+    using namespace islands::motion;
+    Behavior b;
+    b.tint=1;
+    assert(widget_light_mode(b,true,true,true)==widget_off);
+    b.tint=0;b.widget_effect=widget_particles;
+    assert(widget_light_mode(b,true,true,true)==widget_particles);
+    assert(widget_light_mode(b,true,true,false)==widget_glow);
+    assert(widget_light_mode(b,true,false,true)==widget_off);
+    assert(widget_light_mode(b,false,true,true)==widget_off);
+    b.profile=presentation;
+    assert(resolve(b,false).widget_effect==widget_off);
+    b.profile=gaming;
+    assert(widget_light_mode(b,true,true,true)==widget_off);
+    const Bounds mini{4,mini_width};
+    const auto folded=widget_light_span({4,340},mini,4);
+    assert(folded.x==0 && folded.right()>mini.right() && folded.right()<210);
+    const auto full=widget_light_span({4,340},{4,player_width},4);
+    assert(full.x==0 && full.right()>player_width && full.right()<=344);
+    const auto crowded=widget_light_span({156,72},{156,mini_width},4);
+    assert(crowded.x>=156 && crowded.right()<=228);
+    for(unsigned i=0;i<spark_count;++i){
+        const auto p=spark(i);
+        assert(p.phase>=0 && p.phase<1 && p.opacity(0)==0 && p.opacity(1)==0);
+        assert(p.opacity(.12f)>p.opacity(.4f) && p.opacity(.4f)>p.opacity(.8f));
+        for(int j=0;j<=100;++j){
+            const auto t=j*.01f;
+            assert(p.x(t)>=0 && p.x(t)<=1 && p.y(t)>=0 && p.y(t)<=1);
+            assert(p.opacity(t)>=0 && p.opacity(t)<=1);
+        }
+    }
+}
 static void controls(){
+    widget_light();
     Behavior b;
     assert(b.hide==stationary && b.profile==personal);
     std::set<std::wstring> names;

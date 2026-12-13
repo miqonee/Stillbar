@@ -16,6 +16,32 @@
         else if(!demo_start)KillTimer(window,preview_timer);
         return preview_reveal.progress(tick);
     }
+    void preview_light(HDC dc,int width,int height,int pad,COLORREF bar,islands::WidgetEffect effect){
+        using namespace islands::modern;
+        if(!width || height<=2*pad || effect==islands::widget_off)return;
+        const auto art=RGB(68,107,206);
+        const int bar_height=height-2*pad;
+        // Render the same corner wash into the preview's back buffer.
+        std::vector<DWORD> pixels(static_cast<std::size_t>(width)*bar_height);
+        for(int y=0;y<bar_height;++y)for(int x=0;x<width;++x){
+            const double u=(x/double(width)-.018)/.98,v=(y/double(bar_height)-.96)/1.49;
+            const double falloff=std::max(0.,1.-std::sqrt(u*u+v*v));
+            const auto c=blend(bar,art,static_cast<int>(56*falloff*falloff));
+            pixels[static_cast<std::size_t>(y)*width+x]=RGB(GetBValue(c),GetGValue(c),GetRValue(c));
+        }
+        BITMAPINFO info{};auto& h=info.bmiHeader;h.biSize=sizeof(h);h.biWidth=width;h.biHeight=-bar_height;
+        h.biPlanes=1;h.biBitCount=32;h.biCompression=BI_RGB;
+        SetDIBitsToDevice(dc,0,pad,width,bar_height,0,0,0,bar_height,pixels.data(),&info,DIB_RGB_COLORS);
+        if(effect!=islands::widget_particles)return;
+        const auto ink=blend(art,RGB(255,255,255),38);
+        for(unsigned i=0;i<islands::motion::spark_count;++i){
+            const auto s=islands::motion::spark(i);
+            const int x=static_cast<int>(s.x(s.phase)*width),y=pad+static_cast<int>(s.y(s.phase)*bar_height);
+            const auto color=blend(bar,ink,static_cast<int>(100*s.opacity(s.phase)));
+            const int size=std::max(1,static_cast<int>(s.diameter*px(1)*.16f));
+            rounded(dc,{x-size,y-size,x+size,y+size},size,color,color);
+        }
+    }
     void draw_preview(const DRAWITEMSTRUCT& draw){
         using namespace islands::modern;
         auto raw=settings;raw.on_battery=battery;raw.night=night;
@@ -45,6 +71,11 @@
         const auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
         double fade=0;
         BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+        if(current.mode==islands::AppearanceMode::player_only && b.widget_effect){
+            const auto light=islands::motion::widget_light_mode(b,true,true,current.animation_ms && animate);
+            preview_light(dc,std::max(0L,std::min(middle-px(8),block+px(34))),height,
+                          current.compact_background?px(12):px(7),bar,light);
+        }
         if(demo_start){
             const double interval=animate && current.animation_ms?std::max(1u,b.duration):1.;
             const double elapsed=static_cast<double>(GetTickCount64()-demo_start);

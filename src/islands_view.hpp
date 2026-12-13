@@ -7,6 +7,7 @@
 #include "element_motion.hpp"
 #include "repeater_animation.hpp"
 #include "island_surface.hpp"
+#include "widget_composition.hpp"
 #include "badge_visibility.hpp"
 #include "island_motion.hpp"
 #include "desktop.hpp"
@@ -44,6 +45,9 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
     ui::Canvas canvas_{nullptr};
     ui::Canvas player_canvas_{nullptr};
     ui::Canvas player_hit_area_{nullptr};
+    ui::Border light_host_{nullptr};
+    motion::WidgetLight widget_light_;
+    bool native_dark_=false;
     ui::Border apps_border_{nullptr},tray_border_{nullptr},media_border_{nullptr};
     ui::Grid media_grid_{nullptr};
     ui::Border media_surface_host_{nullptr};
@@ -123,6 +127,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const auto foreground=xaml::Media::SolidColorBrush{dark?winrt::Windows::UI::Color{255,243,244,247}:winrt::Windows::UI::Color{255,25,28,34}};
         notice_text_.Foreground(foreground);
         const auto native_dark=frame_.ActualTheme()==xaml::ElementTheme::Dark;
+        native_dark_=native_dark;
         const auto tray_ink=settings_.mode==AppearanceMode::islands || dark==native_dark?foreground:
             Brush{native_dark?Color{255,243,244,247}:Color{255,25,28,34}};
         clock_text_.Foreground(tray_ink);
@@ -172,6 +177,9 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
     }
     void create_player_hit_area() {
         player_hit_area_=ui::Canvas{};player_hit_area_.Name(L"Islands.PlayerHitArea");player_hit_area_.Background(xaml::Media::SolidColorBrush{winrt::Windows::UI::Colors::Transparent()});
+        light_host_=ui::Border{};light_host_.Name(L"Stillbar.WidgetLight");light_host_.IsHitTestVisible(false);
+        light_host_.Visibility(xaml::Visibility::Collapsed);
+        player_hit_area_.Children().Append(light_host_);
         player_hit_area_.Children().Append(media_border_);
         const auto weak=weak_from_this();
         player_tapped_=player_hit_area_.Tapped([weak](auto&&,const xaml::Input::TappedRoutedEventArgs& args){
@@ -220,6 +228,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const auto& b=settings_.behavior;
         if(settings_.mode==AppearanceMode::windows && !minimal_clock(b) && !b.alerts && !b.devices){
             player_present_=false;
+            widget_light_.close();
             if(badge_)badge_->show(false,false);
             return;
         }
@@ -330,6 +339,13 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         set_double(player_hit_area_,ui::Canvas::LeftProperty(),hit.x);set_double(player_hit_area_,ui::Canvas::TopProperty(),hit_top);
         set_double(player_hit_area_,xaml::FrameworkElement::WidthProperty(),hit.width);set_double(player_hit_area_,xaml::FrameworkElement::HeightProperty(),hit_height);
         place(media_border_,player_x-hit.x,inset-hit_top,player_width,island_height);
+        const auto light=motion::widget_light_mode(b,show && widget_mode,cover_source_!=nullptr,animate);
+        const auto span=motion::widget_light_span(after_apps?shifted.right:shifted.left,groups_[0].bounds,settings_.inset);
+        const double light_top=settings_.compact_background?4.:0.;
+        if(light!=widget_off)place(light_host_,span.x-hit.x,light_top,span.width,height-2*light_top);
+        const auto silver=native_dark_?Color{255,155,165,177}:Color{255,78,91,108};
+        widget_light_.update(light_host_,light,cover_accent_.value_or(silver),native_dark_,animate,
+                             latest_snapshot_.playing,span.x==0,span.width,height-2*light_top);
         set_double(ring_,ui::Canvas::LeftProperty(),player_x-hit.x+motion::art_center-17);
         set_double(ring_,ui::Canvas::TopProperty(),(hit_height-34)/2);
         if(settings_.mode==AppearanceMode::islands && media_surface_)media_surface_->place(player_width,0,0,0,player_width,island_height,settings_.animation_ms,animate,now);
@@ -380,12 +396,12 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
             auto create=imaging::BitmapDecoder::CreateAsync(stream);work.track(create);const auto decoder=co_await create;if(!active_ || generation!=image_generation_)co_return;if(!decoder)throw winrt::hresult_error(E_PENDING);
             imaging::BitmapTransform transform;transform.ScaledWidth(32);transform.ScaledHeight(32);
             auto read=decoder.GetPixelDataAsync(imaging::BitmapPixelFormat::Bgra8,imaging::BitmapAlphaMode::Straight,transform,imaging::ExifOrientationMode::IgnoreExifOrientation,imaging::ColorManagementMode::ColorManageToSRgb);work.track(read);
-            const auto pixels=co_await read;if(!pixels)throw winrt::hresult_error(E_PENDING);if(active_ && generation==image_generation_){const auto data=pixels.DetachPixelData();cover_accent_=artwork_color(std::span<const std::uint8_t>{data.data(),data.size()});present_header();if(settings_.behavior.tint)restyle();}
-        }catch(...){if(active_ && generation==image_generation_){cover_accent_.reset();present_header();}}
+            const auto pixels=co_await read;if(!pixels)throw winrt::hresult_error(E_PENDING);if(active_ && generation==image_generation_){const auto data=pixels.DetachPixelData();cover_accent_=artwork_color(std::span<const std::uint8_t>{data.data(),data.size()});present_header();if(settings_.behavior.tint)restyle();if(settings_.behavior.widget_effect)request_layout();}
+        }catch(...){if(active_ && generation==image_generation_){cover_accent_.reset();present_header();request_layout();}}
     }
     winrt::fire_and_forget load_cover(winrt::Windows::Storage::Streams::IRandomAccessStream stream,std::uint64_t generation) {
         const auto held=shared_from_this();auto work=tasks_->begin();if(!work)co_return;
-        try{auto palette=stream.CloneStream();palette.Seek(0);xaml::Media::Imaging::BitmapImage bitmap;bitmap.DecodePixelWidth(160);auto decode=bitmap.SetSourceAsync(stream);work.track(decode);++cover_decodes_;co_await decode;if(active_ && generation==image_generation_){cover_source_=bitmap;loading_art_=false;present_header();load_cover_color(palette,generation);}}catch(...){if(active_ && generation==image_generation_){cover_source_=nullptr;cover_accent_.reset();loading_art_=false;present_header();}}
+        try{auto palette=stream.CloneStream();palette.Seek(0);xaml::Media::Imaging::BitmapImage bitmap;bitmap.DecodePixelWidth(160);auto decode=bitmap.SetSourceAsync(stream);work.track(decode);++cover_decodes_;co_await decode;if(active_ && generation==image_generation_){cover_source_=bitmap;loading_art_=false;present_header();load_cover_color(palette,generation);}}catch(...){if(active_ && generation==image_generation_){cover_source_=nullptr;cover_accent_.reset();loading_art_=false;present_header();request_layout();}}
     }
 public:
     IslandsView(xaml::FrameworkElement frame,Settings settings,std::shared_ptr<AsyncTasks> tasks,MediaCommands commands,std::function<void(HRESULT)> failed={}):frame_(frame),tasks_(std::move(tasks)),settings_(settings),commands_(std::move(commands)),failed_(std::move(failed)){}
@@ -409,7 +425,7 @@ public:
         create_hints();configure_native();setup_interaction();
         const auto weak=weak_from_this();
         layout_token_=root_.LayoutUpdated([weak](auto&&,auto&&){if(auto self=weak.lock())self->request_layout();});
-        theme_token_=frame_.ActualThemeChanged([weak](auto&&,auto&&){if(auto self=weak.lock();self && self->active_)try{self->restyle();}catch(...){}});
+        theme_token_=frame_.ActualThemeChanged([weak](auto&&,auto&&){if(auto self=weak.lock();self && self->active_)try{self->restyle();self->request_layout();}catch(...){}});
         active_=true;restyle();layout();
     }
     HWND taskbar()const{return bar_;}
@@ -419,6 +435,8 @@ public:
         const bool changed=settings.mode!=settings_.mode || settings.compact_background!=settings_.compact_background;
         const bool reset=changed || motion::interaction_changed(settings_.behavior,settings.behavior);
         const bool player=allow_player_ && settings.mode!=AppearanceMode::windows;
+        if(!player || settings.mode!=AppearanceMode::player_only || !settings.behavior.widget_effect ||
+           settings.behavior.profile==presentation || settings.behavior.profile==gaming)widget_light_.close();
         if(settings.mode==AppearanceMode::windows && expanded_)expanded_->dismiss(true);
         if(settings.behavior.profile!=settings_.behavior.profile){
             announce_until_=0;
@@ -475,6 +493,7 @@ public:
         active_=false;++image_generation_;
         try{if(render_token_.value)xaml::Media::CompositionTarget::Rendering(render_token_);}catch(...){}render_token_={};layout_queued_=false;
         close_interaction();
+        widget_light_.close();light_host_=nullptr;
         if(expanded_){expanded_->close();expanded_.reset();}if(header_){header_->close();header_.reset();}
         if(badge_){badge_->close();badge_.reset();}
         if(media_surface_){media_surface_->close();media_surface_.reset();}media_surface_host_=nullptr;
@@ -504,6 +523,6 @@ public:
         const auto control=previous_.Visibility()==xaml::Visibility::Visible?previous_:play_;
         return motion::layout_position(control,root_).X-motion::layout_position(summary_,root_).X-summary_.ActualWidth();
     }
-    std::wstring describe()const{return (element_motion_?element_motion_->describe():L"motion inactive")+(repeater_animation_?repeater_animation_->describe():L"")+L" material_native="+std::to_wstring(material_.native)+L" material_argb="+std::to_wstring((static_cast<std::uint32_t>(material_.color.A)<<24)|(material_.color.R<<16)|(material_.color.G<<8)|material_.color.B)+L" layouts="+std::to_wstring(layouts_)+L" layout_us_last="+std::to_wstring(layout_us_last_)+L" layout_us_max="+std::to_wstring(layout_us_max_)+L" layout_us_mean="+std::to_wstring(layouts_?layout_us_total_/layouts_:0)+L" cover_decodes="+std::to_wstring(cover_decodes_)+L" media_shows="+std::to_wstring(media_shows_)+L" media_hides="+std::to_wstring(media_hides_)+L" media_available="+std::to_wstring(latest_snapshot_.available)+L" media_state="+playback_name(latest_snapshot_.playback)+L" media_played="+std::to_wstring(latest_snapshot_.played)+L" manual_losses="+std::to_wstring(latest_snapshot_.manual_losses)+L" source_requests="+std::to_wstring(latest_snapshot_.source_requests)+L" media_read_failures="+std::to_wstring(latest_snapshot_.read_failures)+L" media_read_error="+std::to_wstring(static_cast<std::uint32_t>(latest_snapshot_.read_error))+L" hide_reason="+hide_reason_name(latest_snapshot_.hide_reason)+L" hide_pending="+std::to_wstring(latest_snapshot_.hide_pending)+L" badge_target="+std::to_wstring(badge_ && badge_->target())+L" badge_rendered="+std::to_wstring(badge_ && badge_->rendered())+L" badge_transition="+std::to_wstring(badge_ && badge_->running())+L" badge_hit="+std::to_wstring(player_hit_area_ && player_hit_area_.IsHitTestVisible())+L" media_width="+std::to_wstring(media_border_?media_border_.ActualWidth():0)+L" caption_gap="+std::to_wstring(caption_gap())+L" previous_visible="+std::to_wstring(previous_ && previous_.Visibility()==xaml::Visibility::Visible)+L" next_visible="+std::to_wstring(next_ && next_.Visibility()==xaml::Visibility::Visible)+(header_?header_->describe():L"")+(expanded_?expanded_->describe():L"")+L"\napps"+(app_surface_?app_surface_->describe():L"")+L"\ntray"+(tray_surface_?tray_surface_->describe():L"");}
+    std::wstring describe()const{return (element_motion_?element_motion_->describe():L"motion inactive")+(repeater_animation_?repeater_animation_->describe():L"")+L" material_native="+std::to_wstring(material_.native)+L" material_argb="+std::to_wstring((static_cast<std::uint32_t>(material_.color.A)<<24)|(material_.color.R<<16)|(material_.color.G<<8)|material_.color.B)+L" layouts="+std::to_wstring(layouts_)+L" layout_us_last="+std::to_wstring(layout_us_last_)+L" layout_us_max="+std::to_wstring(layout_us_max_)+L" layout_us_mean="+std::to_wstring(layouts_?layout_us_total_/layouts_:0)+L" cover_decodes="+std::to_wstring(cover_decodes_)+L" media_shows="+std::to_wstring(media_shows_)+L" media_hides="+std::to_wstring(media_hides_)+L" media_available="+std::to_wstring(latest_snapshot_.available)+L" media_state="+playback_name(latest_snapshot_.playback)+L" media_played="+std::to_wstring(latest_snapshot_.played)+L" manual_losses="+std::to_wstring(latest_snapshot_.manual_losses)+L" source_requests="+std::to_wstring(latest_snapshot_.source_requests)+L" media_read_failures="+std::to_wstring(latest_snapshot_.read_failures)+L" media_read_error="+std::to_wstring(static_cast<std::uint32_t>(latest_snapshot_.read_error))+L" hide_reason="+hide_reason_name(latest_snapshot_.hide_reason)+L" hide_pending="+std::to_wstring(latest_snapshot_.hide_pending)+L" badge_target="+std::to_wstring(badge_ && badge_->target())+L" badge_rendered="+std::to_wstring(badge_ && badge_->rendered())+L" badge_transition="+std::to_wstring(badge_ && badge_->running())+L" badge_hit="+std::to_wstring(player_hit_area_ && player_hit_area_.IsHitTestVisible())+L" media_width="+std::to_wstring(media_border_?media_border_.ActualWidth():0)+L" caption_gap="+std::to_wstring(caption_gap())+L" previous_visible="+std::to_wstring(previous_ && previous_.Visibility()==xaml::Visibility::Visible)+L" next_visible="+std::to_wstring(next_ && next_.Visibility()==xaml::Visibility::Visible)+widget_light_.describe()+(header_?header_->describe():L"")+(expanded_?expanded_->describe():L"")+L"\napps"+(app_surface_?app_surface_->describe():L"")+L"\ntray"+(tray_surface_?tray_surface_->describe():L"");}
 };
 }

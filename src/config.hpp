@@ -44,7 +44,7 @@ inline bool save_settings(Settings value,const std::wstring& path=config_path(),
     value=normalize(value);bool ok=true;
     for(const auto& f:fields){
         const auto m=f.member;
-        if(theme_only && !(m==&Behavior::theme || m==&Behavior::shadow || m==&Behavior::glint || m==&Behavior::tint || m==&Behavior::color || m==&Behavior::spectrum))continue;
+        if(theme_only && !(m==&Behavior::theme || m==&Behavior::shadow || m==&Behavior::glint || m==&Behavior::tint || m==&Behavior::widget_effect || m==&Behavior::color || m==&Behavior::spectrum))continue;
         const auto data=std::to_wstring(value.behavior.*m);
         ok=WritePrivateProfileStringW(L"Behavior",f.key,data.c_str(),path.c_str()) && ok;
     }

@@ -176,6 +176,7 @@
         auto options=settings.behavior;
         const auto& look=imported.behavior;
         options.theme=look.theme;options.shadow=look.shadow;options.glint=look.glint;options.tint=look.tint;options.color=look.color;options.spectrum=look.spectrum;
+        options.widget_effect=look.widget_effect;
         imported.behavior=options;imported.mode=settings.mode;
         wcscpy_s(imported.rules,settings.rules);wcscpy_s(imported.player_device,settings.player_device);wcscpy_s(imported.preferred,settings.preferred);
         std::copy(std::begin(settings.displays),std::end(settings.displays),std::begin(imported.displays));

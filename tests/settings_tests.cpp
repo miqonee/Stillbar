@@ -87,6 +87,8 @@ int main(){
     assert(WritePrivateProfileStringW(L"Appearance",L"Radius",L"21",path));
     auto s=load_settings(path);
     assert(s.battery_background==1);
+    assert(s.behavior.widget_effect==widget_off);
+    s.behavior.widget_effect=widget_particles;
     assert(s.radius==21 && s.behavior.hide==stationary && s.mode==AppearanceMode::player_only);
     s.behavior.hide=separate;s.behavior.theme=glass;s.behavior.tray=contextual;s.behavior.spectrum=2;
     s.behavior.alpha=95;s.behavior.thickness=0;s.behavior.duration=480;
@@ -105,6 +107,9 @@ int main(){
     assert(appearance(reloaded,L"DISPLAY1").behavior.hide==edge);
     assert(save_settings(reloaded,theme,true));
     auto imported=load_settings(theme,true);
+    assert(imported.behavior.widget_effect==widget_particles && !imported.behavior.tint);
+    assert(WritePrivateProfileStringW(L"Behavior",L"WidgetEffect",L"3",theme));
+    assert(load_settings(theme,true).behavior.widget_effect==widget_off);
     assert(imported.behavior.theme==glass && imported.behavior.spectrum==2 && imported.behavior.hide==stationary);
     assert(!imported.rules[0] && !imported.player_device[0] && !imported.preferred[0]);
     assert(GetPrivateProfileIntW(L"Behavior",L"Hide",999,theme)==999);
