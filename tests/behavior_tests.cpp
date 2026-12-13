@@ -127,6 +127,16 @@ static void compact_layout(){
     b.profile=gaming;assert(!minimal_clock(resolve(b,false)));
     using namespace motion;
     Behavior plain;
+    for(bool dark:{false,true}){
+        assert(theme_dark(system_theme,!dark,dark)==dark);
+        assert(theme_dark(dark_glass,false,dark));
+        assert(theme_dark(scheduled,true,dark) && !theme_dark(scheduled,false,dark));
+    }
+    assert(surface_opacity(.45,false,true)==.45 && surface_opacity(0,true,true)==0);
+    assert(surface_opacity(.45,true,true)>.90 && surface_opacity(.45,true,false)<.45);
+    assert(bridge(true,true,12,40)==32 && bridge(true,true,22,40)==0);
+    assert(!bridge(true,false,12,40) && !bridge(false,true,12,40) && !bridge(true,true,-1,40));
+    assert(!shadow_strength(0) && shadow_strength(15)>.3 && shadow_strength(15)<shadow_strength(100));
     assert(clock_period(plain,140)==140 && clock_period(plain,0)==0);
     auto group=plain;group.hide=together;group.duration=345;
     assert(clock_period(group,140)==345 && clock_period(group,0)==0);

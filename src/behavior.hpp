@@ -15,6 +15,13 @@ enum Policy : Number { pinned, automatic, contextual };
 enum DeviceFilter : Number { no_devices=0, audio_device=1, logitech_devices=2, all_devices=3 };
 enum WidgetEffect : Number { widget_off, widget_glow, widget_particles };
 enum Theme : Number { system_theme, glass, frosted, dark_glass, clear_glass, wallpaper, scheduled };
+inline bool theme_dark(Number theme,bool night,bool system_dark){
+    return theme==dark_glass || (theme==scheduled?night:system_dark);
+}
+inline double surface_opacity(double alpha,bool adapt,bool maximized){
+    if(!adapt || alpha==0)return alpha;
+    return maximized?std::max(alpha,.96):alpha*.74;
+}
 inline constexpr const wchar_t* profile_names[]{L"Мои настройки", L"Минимализм", L"Работа", L"Музыка", L"Игры", L"Презентация"};
 struct Behavior {
     Number hide=stationary, player=automatic, apps=automatic, tray=automatic;

@@ -300,7 +300,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     case WM_TIMER:
         if(wparam==App::preview_timer){
             if(IsWindowVisible(app->demo))InvalidateRect(app->demo,nullptr,FALSE);
-            else{app->demo_start=0;KillTimer(window,App::preview_timer);}
+            else{app->demo_start=app->effects_start=0;KillTimer(window,App::preview_timer);}
         }else if(wparam==App::desktop_timer)app->desktop_tick();
         else if(wparam==apply_timer){KillTimer(window,apply_timer);app->save_pending();app->apply_now();app->update_status();}
         else if(wparam==browser_timer)app->browser_status();

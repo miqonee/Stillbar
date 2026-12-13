@@ -2,15 +2,13 @@
     using Color=winrt::Windows::UI::Color;
     using Brush=xaml::Media::SolidColorBrush;
     std::array<motion::Group,3> groups_;
-    std::array<ui::Border,3> strips_,fills_,highlights_;
-    std::array<std::array<ui::Border,3>,3> shadows_;
+    std::array<ui::Border,3> strips_,fills_,shadows_;
     ui::Canvas hints_;
     ui::Border notice_,clock_badge_;
     ui::TextBlock notice_text_,clock_text_;
     motion::Hint notice_fade_;
     motion::TrayMotion tray_motion_;
-    std::array<motion::Hint,3> indicator_fades_,glint_fades_;
-    std::array<std::array<motion::Hint,3>,3> shadow_fades_;
+    std::array<motion::Hint,3> indicator_fades_,shadow_fades_;
     struct BatteryBadge {
         ui::Border box;
         ui::TextBlock icon,label;
@@ -29,6 +27,8 @@
     winrt::event_token pulse_tick_{},wheel_token_{};
     struct Zoom {
         motion::Layer layer;
+        xaml::FrameworkElement owner{nullptr};
+        double scale=1.;
         std::uint64_t release_at=0;
     };
     std::vector<Zoom> zooms_;
@@ -39,9 +39,19 @@
     LiveState live_{};
     double available_height_=0;
     std::wstring last_title_;
+    std::wstring effect_state()const{
+        unsigned lit=0,shadow=0;HRESULT error=S_OK;
+        for(auto surface:{media_surface_.get(),app_surface_.get(),tray_surface_.get()})if(surface){
+            if(surface->effects().lit())++lit;
+            if(FAILED(surface->effects().error()))error=surface->effects().error();
+        }
+        for(const auto& fade:shadow_fades_)if(fade.shown)++shadow;
+        return L" glints="+std::to_wstring(lit)+L" shadows="+std::to_wstring(shadow)+
+            L" zooms="+std::to_wstring(zooms_.size())+L" effects_error="+std::to_wstring(static_cast<unsigned>(error));
+    }
 
     static bool custom_dark(const Settings& s,bool system){
-        return s.behavior.theme==dark_glass || (s.behavior.theme==scheduled?s.night!=0:system);
+        return theme_dark(s.behavior.theme,s.night!=0,system);
     }
     static Color mix(Color base,Color accent,unsigned weight){
         const auto blend=[&](BYTE a,BYTE b){return static_cast<BYTE>((a*(100-weight)+b*weight)/100);};
@@ -63,9 +73,9 @@
         ui::Grid::SetColumnSpan(hints_,128);ui::Grid::SetRowSpan(hints_,128);ui::Canvas::SetZIndex(hints_,600);
         hints_.IsHitTestVisible(false);panel_.Children().Append(hints_);
         for(unsigned i=0;i<3;++i){
-            for(auto shadow:shadows_[i]){shadow.IsHitTestVisible(false);visible(shadow,false);canvas_.Children().InsertAt(0,shadow);}
+            auto shadow=shadows_[i];shadow.IsHitTestVisible(false);visible(shadow,false);canvas_.Children().InsertAt(0,shadow);
             strips_[i].Child(fills_[i]);fills_[i].HorizontalAlignment(xaml::HorizontalAlignment::Left);
-            for(auto item:{strips_[i],highlights_[i]}){visible(item,false);hints_.Children().Append(item);}
+            visible(strips_[i],false);hints_.Children().Append(strips_[i]);
         }
         ring_.Width(34);ring_.Height(34);ring_.StrokeThickness(2);
         ring_.StrokeDashArray(xaml::Media::DoubleCollection{});ring_.StrokeDashArray().Append(0);ring_.StrokeDashArray().Append(60);
@@ -110,14 +120,15 @@
     }
     void reset_interaction()noexcept{
         clear_zoom();
+        for(auto surface:{media_surface_.get(),app_surface_.get(),tray_surface_.get()})
+            if(surface)surface->decorate(nullptr,0,false,0,false,0);
         if(tray_motion_.state() && tray_surface_)tray_surface_->reset();
         tray_motion_.clear(clock_badge_);
         for(auto& item:batteries_)item.motion.clear(item.box);
         for(auto& g:groups_)g.reset();
         try{
             for(unsigned i=0;i<3;++i){
-                indicator_fades_[i].clear(strips_[i]);glint_fades_[i].clear(highlights_[i]);
-                for(unsigned j=0;j<3;++j)shadow_fades_[i][j].clear(shadows_[i][j]);
+                indicator_fades_[i].clear(strips_[i]);shadow_fades_[i].clear(shadows_[i]);
             }
             visible(clock_badge_,false);notice_fade_.clear(notice_);visible(ring_,false);
             for(auto& item:batteries_)item.fade.clear(item.box);
@@ -206,6 +217,18 @@
                           std::min(160u,settings_.behavior.duration):0,now);
         }
     }
+    static xaml::FrameworkElement icon_child(const xaml::DependencyObject& node,int depth=0){
+        using Tree=xaml::Media::VisualTreeHelper;
+        if(depth>3)return nullptr;
+        const auto count=Tree::GetChildrenCount(node);
+        for(int j=0;j<count;++j){
+            auto child=Tree::GetChild(node,j).try_as<xaml::FrameworkElement>();
+            if(!child || child.Visibility()!=xaml::Visibility::Visible)continue;
+            if(child.Name()==L"Icon" && child.ActualWidth()>1 && child.ActualHeight()>1)return child;
+            if(auto inner=icon_child(child,depth+1))return inner;
+        }
+        return nullptr;
+    }
     void magnify(double x,bool hot,std::uint64_t now){
         if(!settings_.behavior.magnet || !can_animate_){clear_zoom();return;}
         xaml::FrameworkElement element{nullptr};
@@ -213,8 +236,10 @@
             auto n=xaml::Media::VisualTreeHelper::GetChildrenCount(repeater_);
             for(int i=0;i<n;++i){
                 auto item=xaml::Media::VisualTreeHelper::GetChild(repeater_,i).try_as<xaml::FrameworkElement>();
-                if(!item || item.ActualWidth()<=0 || item.ActualWidth()>82)continue;
-                const double left=motion::layout_position(item,root_).X+groups_[1].shift;
+                if(!item || item.Visibility()!=xaml::Visibility::Visible || item.ActualWidth()<=0 || item.ActualHeight()<=0)continue;
+                const auto point=motion::layout_position(item,root_);
+                if(point.Y+item.ActualHeight()<=0 || point.Y>=available_height_)continue;
+                const double left=point.X+groups_[1].shift;
                 if(x>=left && x<left+item.ActualWidth()){element=item;break;}
             }
         }
@@ -225,9 +250,10 @@
             // Drop only that transform if the item has left the repeater.
             bool remove=false;
             try{
-                if(xaml::Media::VisualTreeHelper::GetParent(it->layer.element)!=repeater_)remove=true;
-                else if(it->layer.element==element){
-                    if(it->release_at)it->layer.scale(1.13,duration);
+                if(xaml::Media::VisualTreeHelper::GetParent(it->owner)!=repeater_ ||
+                   !xaml::Media::VisualTreeHelper::GetParent(it->layer.element))remove=true;
+                else if(it->owner==element){
+                    if(it->release_at)it->layer.scale(it->scale,duration);
                     it->release_at=0;matched=true;
                 }else if(!it->release_at){
                     it->layer.scale(1.,duration);it->release_at=now+duration;
@@ -240,7 +266,13 @@
         }
         if(element && !matched){
             auto& zoom=zooms_.emplace_back();
-            try{zoom.layer.attach(element);zoom.layer.scale(1.13,duration);}
+            try{
+                auto icon=icon_child(element);
+                if(!icon && element.ActualWidth()>82){zooms_.pop_back();return;}
+                zoom.owner=element;
+                zoom.scale=icon?std::clamp((available_height_-8)/icon.ActualHeight(),1.,1.34):1.19;
+                zoom.layer.attach(icon?icon:element);zoom.layer.scale(zoom.scale,duration);
+            }
             catch(const winrt::hresult_error&){zoom.layer.clear();zooms_.pop_back();}
         }
     }
@@ -271,19 +303,15 @@
     void decorate(unsigned i,bool show,double x,bool hover,double top,double height){
         const auto& b=settings_.behavior;
         const auto bounds=groups_[i].bounds;
-        const auto radius=settings_.advanced?settings_.radii[i]:settings_.radius;
         const auto now=GetTickCount64();
         const auto duration=can_animate_?std::min(140u,settings_.animation_ms):0;
-        for(int j=0;j<3;++j){
-            auto shadow=shadows_[i][j];shadow_fades_[i][j].set(shadow,show && b.shadow,duration,now);
-            if(!show || !b.shadow)continue;
-            const double d=(j+1)*1.25;
-            place(shadow,bounds.x-d,top-d+1.5,bounds.width+2*d,height+2*d);round_border(shadow,radius+d);
-            paint_border(shadow,Color{static_cast<BYTE>(b.shadow*(3-j)*.20),0,0,0});
-        }
-        const auto gleam=highlights_[i];const bool light=show && b.glint && hover && bounds.width>36;
-        glint_fades_[i].set(gleam,light,duration,now);
-        if(light){place(gleam,std::clamp(x-14,bounds.x+4,bounds.x+bounds.width-32),top,28,1.5);paint_border(gleam,{175,255,255,255});round_border(gleam,1);}
+        auto& surface=i==0?media_surface_:i==1?app_surface_:tray_surface_;
+        const auto origin=i==0?bounds.x:groups_[i].shift;
+        const bool shade=show && b.shadow;
+        shadow_fades_[i].set(shadows_[i],shade,duration,now);
+        if(shade)place(shadows_[i],origin-5,top-5,(i?root_.ActualWidth():bounds.width)+10,height+10);
+        const bool light=show && b.glint && hover && bounds.width>36;
+        surface->decorate(shadows_[i],shade?b.shadow:0,light,x-origin,custom_dark(settings_,native_dark_),duration);
     }
     // Borrow the app group only for the lifetime of a native layout notice.
     // Restore Explorer's bindings on expiry, pointer entry or a mode change.
@@ -296,7 +324,7 @@
         else if(!duration || (restore_apps_at_ && now>=restore_apps_at_)){
             apps.reset();restore_apps_at_=0;return;
         }else if(!restore_apps_at_)restore_apps_at_=now+duration;
-        auto fade=settings_.behavior;fade.motion=2;fade.duration=duration;
+        auto fade=settings_.behavior;fade.motion=2;fade.duration=duration;fade.intro=0;
         apps.set(!show,fade,available_height_,duration!=0,1);
     }
     bool tray_has_focus()const noexcept{
@@ -414,8 +442,11 @@
                 if(!full)update_clock(now);
                 visible(clock_badge_,!full);
             }
-            g.set(shown && !(i==1 && alert),motion_style,height,can_animate_ && (!time_only || g.target.has_value()),i,clock,time_only);
-            if(islands)decorate(i,shown && present && !(i==1 && alert),x,hover,top,body);
+            const auto previous=g.target;
+            g.set(shown && !(i==1 && alert),motion_style,height,can_animate_ && (!time_only || g.target.has_value() || motion_style.intro),i,clock,time_only);
+            if(islands && b.merge && previous!=g.target)request_layout();
+            if(islands)decorate(i,(shown || clock) && present && !(i==1 && alert),x,
+                                clock?clock_hover:hover,top,body);
             const bool indicator=auto_hide && present && !shown && !clock && !full && (!group || i==1);
             strip(i,indicator,group?edge_hover:edge_hover && hover,group?width/2:bounds.mid(),b.progress && (group || !i)?progress:0.,accent,dark);
             if(i==1)magnify(x,hover && shown && !alert,now);

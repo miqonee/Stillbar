@@ -182,7 +182,7 @@
         if(page==5 || page==6 || page==7){
             card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
             SetWindowTextW(page_hint,page==5?L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows.":
-                page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Перетаскивайте островки на макете. На панели интервалы ограничены свободным местом.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
+                page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Наведите на значки или перетащите островки ближе. Нажмите на макет, чтобы повторить эффекты.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
                 L"У каждого экрана свой профиль. Выберите «Отключить Stillbar», чтобы оставить на нём панель Windows.");
             extent=142;
         }
@@ -263,7 +263,10 @@
             }else if(row.field==&islands::Behavior::tray){
                 settings.behavior.clock=n==islands::contextual;load_options();
             }
-        }else if(row.kind==SettingRow::flag && event==BN_CLICKED)value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
+        }else if(row.kind==SettingRow::flag && event==BN_CLICKED){
+            value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
+            if(row.section==6 && value)animate_preview(row.field);
+        }
         else if(row.kind==SettingRow::shortcut && event==EN_CHANGE){
             value=static_cast<unsigned>(SendMessageW(row.editor,HKM_GETHOTKEY,0,0));apply_shortcuts();
         }else return false;

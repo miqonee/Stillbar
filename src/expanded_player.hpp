@@ -1,4 +1,5 @@
 #pragma once
+#include "island_ink.hpp"
 #include "media.hpp"
 #include "protocol.hpp"
 #include "track_header.hpp"
@@ -234,6 +235,14 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
     void restyle() {
         if(!surface_)return;
         surface_.RequestedTheme(dark_?player_xaml::ElementTheme::Dark:player_xaml::ElementTheme::Light);
+        const auto ink=motion::foreground_brush(dark_);
+        header_->foreground(ink);
+        for(auto text:{lyric_,next_lyric_,elapsed_,duration_,hint_})text.Foreground(ink);
+        for(auto button:{previous_,play_,next_}){
+            button.Foreground(ink);
+            button.Content().as<player_ui::TextBlock>().Foreground(ink);
+        }
+        source_link_.Foreground(ink);sources_.Foreground(ink);
         if(slider_)seek_thumb_.configure(slider_,dark_);
         const double radius=settings_.popup_radius;
         system_accent_=winrt::Windows::UI::ViewManagement::UISettings{}.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);

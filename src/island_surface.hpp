@@ -2,6 +2,7 @@
 #include "spring.hpp"
 #include "tray_motion.hpp"
 #include "backdrop_blur.hpp"
+#include "island_effects.hpp"
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
@@ -25,6 +26,7 @@ class IslandSurface {
     Spring width_,anchor_motion_;
     bool moving_=false;
     bool following_clock_=false;
+    IslandEffects effects_;
     double anchor_=0,alignment_=0,frame_width_=-1,height_=-1,top_=-1,radius_=12;
     std::uint64_t changes_=0;
 
@@ -32,6 +34,11 @@ class IslandSurface {
         try{if(geometry_){geometry_.StopAnimation(L"Size");geometry_.StopAnimation(L"Offset");}}catch(...){}
     }
 public:
+    void decorate(const surface_xaml::Controls::Border& host,Number depth,bool light,double x,bool dark,Number duration){
+        effects_.shade(host,geometry_,depth);
+        effects_.highlight(layers_,outline_,light,x,dark,duration);
+    }
+    const IslandEffects& effects()const{return effects_;}
     explicit IslandSurface(surface_xaml::Controls::Border border):border_(border) {
         using Preview=surface_xaml::Hosting::ElementCompositionPreview;
         visual_=Preview::GetElementVisual(border_);const auto compositor=visual_.Compositor();

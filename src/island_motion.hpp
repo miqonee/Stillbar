@@ -102,6 +102,7 @@ struct Layer {
         transform.CenterX(element.ActualWidth()/2);transform.CenterY(element.ActualHeight()/2);
         for(const auto axis:{L"ScaleX",L"ScaleY"}){
             xa::DoubleAnimation animation;
+            animation.EnableDependentAnimation(true);
             animation.From(initial);animation.To(destination);
             animation.Duration(xm::DurationHelper::FromTimeSpan(std::chrono::milliseconds(duration)));
             xa::CubicEase ease;ease.EasingMode(xa::EasingMode::EaseOut);animation.EasingFunction(ease);
@@ -156,9 +157,9 @@ struct Group {
     double shift=0,applied_shift=0;
     void reset()noexcept{content.clear();background.clear();gate={};target.reset();folded=false;shift=applied_shift=0;}
     void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false,bool compact=false){
-        if(visible==target && std::abs(shift-applied_shift)<.1 && folded==clock &&
+        const auto stagger=b.intro && animate && b.duration && (visible || clock)?1+index*85:0;
+        if(!stagger && visible==target && std::abs(shift-applied_shift)<.1 && folded==clock &&
            (visible || style==b.motion) && (!animated || (animate && b.duration)))return;
-        const auto stagger=!target && b.intro && animate && b.duration?1+index*55:0;
         const auto ms=animate?b.duration:0;
         if(!content.element)return;
         const auto center=content.element.ActualWidth()/2;
@@ -166,7 +167,7 @@ struct Group {
             content.hit_test(visible);
             content.transform.TranslateX(shift);
         }else content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger);
-        if(!target || !((visible || clock) && (*target || folded)) || shift!=applied_shift)
+        if(stagger || !target || !((visible || clock) && (*target || folded)) || shift!=applied_shift)
             background.show(visible || clock,b.motion,ms,bounds.mid()-shift,height,shift,stagger);
         target=visible;applied_shift=shift;folded=clock;animated=ms!=0;style=b.motion;
     }

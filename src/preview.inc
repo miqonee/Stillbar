@@ -1,11 +1,16 @@
     std::array<RECT,3> preview_bounds{};
-    ULONGLONG demo_start=0,preview_next_minute=0;
+    ULONGLONG demo_start=0,effects_start=0,preview_next_minute=0;
+    Option preview_option=nullptr;
+    POINT preview_pointer{-1,-1};
     bool preview_hover=false;
     islands::Gate preview_gate{false};
     islands::motion::TrayTiming preview_reveal;
     static constexpr UINT preview_timer=7;
-    void animate_preview(){
-        demo_start=GetTickCount64();SetTimer(window,preview_timer,16,nullptr);
+    void animate_preview(Option option=nullptr){
+        demo_start=effects_start=0;
+        if(page==6){effects_start=GetTickCount64();preview_option=option;}
+        else demo_start=GetTickCount64();
+        SetTimer(window,preview_timer,16,nullptr);
     }
     double preview_clock(const islands::Behavior& b,unsigned duration){
         const auto tick=GetTickCount64();
@@ -13,7 +18,7 @@
         const bool open=preview_gate.update(!clock_only || preview_hover || demo_start,!clock_only || demo_start,tick,b);
         preview_reveal.update(open,clock_only?duration:0,tick);
         if(preview_gate.waiting || preview_reveal.moving(tick))SetTimer(window,preview_timer,16,nullptr);
-        else if(!demo_start)KillTimer(window,preview_timer);
+        else if(!demo_start && !effects_start)KillTimer(window,preview_timer);
         return preview_reveal.progress(tick);
     }
     void preview_light(HDC dc,int width,int height,int pad,COLORREF bar,islands::WidgetEffect effect,bool floating=false){
@@ -43,8 +48,30 @@
             rounded(dc,{x-size,y-size,x+size,y+size},size,color,color);
         }
     }
+    void preview_glint(HDC dc,RECT pill,int radius,int x,COLORREF color,bool dark){
+        using namespace islands::modern;
+        const auto saved=SaveDC(dc);
+        const auto clip=CreateRoundRectRgn(pill.left,pill.top,pill.right,pill.bottom,2*radius,2*radius);
+        if(saved && clip){
+            ExtSelectClipRgn(dc,clip,RGN_AND);
+            const auto gleam=dark?RGB(202,225,255):RGB(68,129,219);
+            const auto band=[&](int width,int height,int alpha){
+                for(int j=16;j>0;--j){
+                    const auto brush=CreateSolidBrush(blend(color,gleam,alpha*(17-j)/16));
+                    const auto prior=SelectObject(dc,brush);
+                    const int w=px(width)*j/16,h=std::max(1,px(height)*j/16);
+                    Ellipse(dc,x-w,pill.top-h,x+w,pill.top+h);SelectObject(dc,prior);DeleteObject(brush);
+                }
+            };
+            SelectObject(dc,GetStockObject(NULL_PEN));
+            band(68,43,32);band(44,4,86);
+        }
+        if(saved)RestoreDC(dc,saved);
+        if(clip)DeleteObject(clip);
+    }
     void draw_preview(const DRAWITEMSTRUCT& draw){
         using namespace islands::modern;
+        using B=islands::Behavior;
         auto raw=settings;raw.on_battery=battery;raw.night=night;
         auto current=islands::appearance(raw,nullptr);const auto& b=current.behavior;
         const bool floating=current.mode==islands::AppearanceMode::islands;
@@ -53,9 +80,10 @@
         const auto dc=CreateCompatibleDC(draw.hDC);const auto bitmap=CreateCompatibleBitmap(draw.hDC,width,height);
         const auto old_bitmap=SelectObject(dc,bitmap);
         const auto base=b.theme==islands::wallpaper && wallpaper_rgb?wallpaper_rgb:palette.dark?RGB(35,47,68):RGB(195,218,247);
-        const bool dark=floating?(b.theme==islands::dark_glass || (b.theme==islands::scheduled?night!=0:palette.dark)):palette.dark;
+        const bool dark=floating?islands::theme_dark(b.theme,night!=0,palette.dark):palette.dark;
         const auto ink=dark?RGB(245,245,248):RGB(26,29,38);
-        const auto style=dark?RGB(31,32,39):RGB(250,251,254);
+        auto style=dark?RGB(29,31,39):RGB(243,246,250);
+        if(floating && b.theme==islands::wallpaper && wallpaper_rgb)style=blend(style,wallpaper_rgb,38);
         fill(dc,draw.rcItem,palette.card);rounded(dc,draw.rcItem,px(9),base,base);
         const auto bar=blend(base,style,88);
         if(!floating){
@@ -72,6 +100,17 @@
         const auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
         double fade=0;
         BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+        const auto age=GetTickCount64()-effects_start;
+        if(page!=6 || !floating || age>1550)effects_start=0;
+        const bool moving=animate && current.animation_ms;
+        const auto demo_effect=[&](Option which){return effects_start && (!preview_option || preview_option==which);};
+        const double amount=!moving?1.:std::clamp(std::min(age/310.,(1550.-age)/310.),0.,1.);
+        const double approach=amount*amount*(3-2*amount);
+        POINT pointer=preview_pointer;
+        if(page==6 && (demo_effect(&B::magnet) || demo_effect(&B::glint))){
+            const double phase=moving?std::clamp((age-100.)/1200.,0.,1.):.65;
+            pointer={middle+std::lround(block*(.16+.68*phase)),height/2};
+        }
         const auto light=islands::motion::widget_light_mode(b,true,true,current.animation_ms && animate);
         if(current.mode==islands::AppearanceMode::player_only && b.widget_effect){
             preview_light(dc,std::max(0L,std::min(middle-px(8),block+px(34))),height,
@@ -99,9 +138,14 @@
             const bool folded=i==2 && compact_clock;
             const islands::Number rule[]{b.player,b.apps,b.tray};
             const bool hide=!folded && b.hide!=islands::stationary && (b.hide!=islands::separate || rule[i]!=islands::pinned);
-            const double hidden=hide?(b.hide==islands::together && compact_clock?1-reveal:fade):0.;
+            double hidden=hide && page!=6?(b.hide==islands::together && compact_clock?1-reveal:fade):0.;
+            if(moving && b.intro && demo_effect(&B::intro)){
+                const auto k=std::clamp(1.-(double(age)-i*85.)/std::max(1u,b.duration),0.,1.);
+                hidden=k*k*k;
+            }
             const int cx=(r.left+r.right)/2;
-            const double opacity=current.advanced?current.opacities[i]:current.opacity;
+            const double opacity=islands::surface_opacity(current.advanced?current.opacities[i]:current.opacity,
+                b.adapt!=0,demo_effect(&B::adapt) && approach>.3);
             const auto color=blend(base,style,static_cast<int>(100*opacity*(1-hidden)));
             const int radius=px(static_cast<int>(current.advanced?current.radii[i]:current.radius));
             RECT pill=r;
@@ -110,10 +154,23 @@
                 pill.left+=static_cast<long>((block-mini_width)*b.left/100.);
                 pill.right=pill.left+mini_width;
             }
+            if(!i && b.merge && demo_effect(&B::merge))OffsetRect(&pill,std::lround((middle-px(10)-pill.right)*approach),0);
+            const auto right_of_player=left+(b.mini?mini_width+std::lround((block-mini_width)*b.left/100.):block);
+            if(i==1 && floating && b.merge){
+                const auto dx=demo_effect(&B::merge)?std::lround((middle-px(10)-right_of_player)*approach):0L;
+                const auto gap=middle-right_of_player-dx;
+                if(gap>=0 && gap<px(22))pill.left-=gap+px(15);
+                const auto right_gap=right+tray_offset-pill.right;
+                if(right_gap>=0 && right_gap<px(22))pill.right+=right_gap+px(15);
+            }
             if(b.motion==1)InflateRect(&pill,-static_cast<int>((pill.right-pill.left)*hidden*.36),-static_cast<int>(px(17)*hidden));
             if(b.motion!=2)OffsetRect(&pill,0,static_cast<int>(px(29)*hidden));
             if(floating && hidden<1){
-                if(b.shadow){auto shadow=pill;OffsetRect(&shadow,0,px(2));rounded(dc,shadow,radius,blend(base,0,b.shadow/2),base);}
+                if(b.shadow)for(int depth=4;depth>=1;--depth){
+                    auto shadow=pill;InflateRect(&shadow,px(depth),px(depth));OffsetRect(&shadow,0,px(1));
+                    const auto shade=blend(base,0,static_cast<int>((5-depth)*15*islands::motion::shadow_strength(b.shadow)*(1-hidden)));
+                    rounded(dc,shadow,radius+px(depth),shade,shade);
+                }
                 rounded(dc,pill,radius,color,drag_index==static_cast<int>(i)?palette.accent:color);
                 if(!i && hidden<.01 && light!=islands::widget_off){
                     const auto saved=SaveDC(dc);
@@ -125,6 +182,7 @@
                     if(saved)RestoreDC(dc,saved);
                     if(clip)DeleteObject(clip);
                 }
+                if(page==6 && b.glint && PtInRect(&pill,pointer))preview_glint(dc,pill,radius,pointer.x,color,dark);
             }
             if(hidden<.35){
                 const int y=(pill.top+pill.bottom)/2;
@@ -158,7 +216,9 @@
                     const COLORREF hues[]{RGB(21,130,242),RGB(245,170,52),RGB(19,171,160),RGB(124,99,220)};
                     for(int k=0;k<4;++k){
                         const int x=cx+(2*k-3)*step/2;
-                        badge(x,y,step*34/100,hues[k]);
+                        const bool hot=page==6 && moving && b.magnet && PtInRect(&pill,pointer) &&
+                                       pointer.x>=x-step/2 && pointer.x<x+step/2;
+                        badge(x,y,step*(hot?46:34)/100,hues[k]);
                         if(k==0){fill(dc,{x-1,y-step/2,x+1,y+step/2},color);fill(dc,{x-step/2,y-1,x+step/2,y+1},color);}
                         if(k==1)fill(dc,{x-step/4,y-step/8,x+step/4,y+step/12},RGB(255,223,146));
                         if(k==2)badge(x,y,px(3),color);
@@ -251,6 +311,12 @@
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(target,preview_proc,id);
         const POINT p{static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))};
         if(msg==WM_MOUSEMOVE || msg==WM_MOUSELEAVE){
+            if(msg==WM_MOUSEMOVE){
+                TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,target,0};TrackMouseEvent(&tracking);
+            }
+            app.preview_pointer=msg==WM_MOUSEMOVE?p:POINT{-1,-1};
+            if(app.page==6 && (app.settings.behavior.magnet || app.settings.behavior.glint))
+                InvalidateRect(target,nullptr,FALSE);
             auto clock=app.preview_bounds[2];
             if(!app.preview_gate.visible)clock.left=std::max(clock.left,clock.right-app.px(static_cast<int>(islands::motion::time_width)));
             const bool hot=msg==WM_MOUSEMOVE && PtInRect(&clock,p);

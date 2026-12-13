@@ -15,6 +15,13 @@ inline constexpr double art_center=20,play_width=26,mini_toggle_x=mini_width-pla
 inline Number clock_period(const Behavior& b,Number animation_ms){
     return animation_ms && visual_hide(b.hide)?b.duration:animation_ms;
 }
+// Bridge only the gap to a visible neighbour. Auto-hide policies are independent.
+inline double bridge(bool enabled,bool visible,double gap,double height){
+    return enabled && visible && gap>=0 && gap<22?gap+height*.5:0.;
+}
+inline double shadow_strength(Number depth){
+    return std::sqrt(std::min(depth,100u)/100.);
+}
 inline bool follows_pointer(const Behavior& b){
     return visual_hide(b.hide) || b.glint || b.magnet || minimal_clock(b);
 }
