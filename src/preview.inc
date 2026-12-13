@@ -188,7 +188,7 @@
                 const auto x=end-px(62)*static_cast<int>(i+1);
                 RECT rect{x,height/2-px(13),x+px(59),height/2+px(13)};
                 const auto tint=floating?bar:blend(bar,ink,dark?10:7);
-                rounded(dc,rect,px(13),tint,tint);
+                if(current.battery_background)rounded(dc,rect,px(13),tint,tint);
                 SetTextColor(dc,ink);
                 auto icon_rect=rect;icon_rect.right=x+px(24);
                 SelectObject(dc,symbols);

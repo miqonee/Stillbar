@@ -120,6 +120,7 @@
         SendMessageW(mode,CB_SETCURSEL,static_cast<WPARAM>(effective_settings.mode),0);
         SendMessageW(minimal_time,BM_SETCHECK,islands::minimal_clock(effective_settings.behavior)?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(battery_mode,CB_SETCURSEL,settings.behavior.devices,0);
+        SendMessageW(battery_background,BM_SETCHECK,settings.battery_background?BST_CHECKED:BST_UNCHECKED,0);
         for(const auto& row:rows)if(row.field){
             const auto value=settings.behavior.*row.field;
             switch(row.kind){

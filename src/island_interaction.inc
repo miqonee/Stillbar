@@ -150,7 +150,7 @@
         if(compact){
             visible(clock_badge_,true);
             tray_motion_.attach(tray_,clock_badge_);
-            if(b.hide!=together)groups_[2].gate.visible=false;
+            groups_[2].gate.visible=false;
         }
         configure_pulse();
     }
@@ -299,6 +299,18 @@
         auto fade=settings_.behavior;fade.motion=2;fade.duration=duration;
         apps.set(!show,fade,available_height_,duration!=0,1);
     }
+    bool tray_has_focus()const noexcept{
+        try{
+            auto node=xaml::Input::FocusManager::GetFocusedElement(root_.XamlRoot()).try_as<xaml::DependencyObject>();
+            if(auto control=node.try_as<ui::Control>();control && control.FocusState()==xaml::FocusState::Pointer)return false;
+            for(unsigned depth=0;node && depth<40;++depth){
+                if(node==tray_)return true;
+                if(node==root_)break;
+                node=xaml::Media::VisualTreeHelper::GetParent(node);
+            }
+        }catch(...){}
+        return false;
+    }
     void interact(){
         if(!active_ || !bar_ || !IsWindow(bar_) || available_height_<20 || root_.ActualWidth()<200)return;
         const auto& b=settings_.behavior;
@@ -346,14 +358,17 @@
         GUITHREADINFO gui{};gui.cbSize=sizeof(gui);
         const bool menu=GetGUIThreadInfo(GetCurrentThreadId(),&gui) && (gui.hwndMenuOwner || gui.hwndCapture || (gui.flags&GUI_INMENUMODE));
         const bool focus=foreground==bar_ || (gui.hwndFocus && GetAncestor(gui.hwndFocus,GA_ROOT)==bar_ && foreground && GetWindowThreadProcessId(foreground,nullptr)==GetCurrentThreadId());
-        const bool protect=menu || focus || window_class_is(foreground,L"TopLevelWindowForOverflowXamlIsland") ||
-            window_class_is(foreground,L"Xaml_WindowedPopupClass") || (dragging && inside);
+        const bool overflow=window_class_is(foreground,L"TopLevelWindowForOverflowXamlIsland");
+        const bool xaml_popup=window_class_is(foreground,L"Xaml_WindowedPopupClass");
+        const bool protect=menu || focus || overflow || xaml_popup || (dragging && inside);
         const bool group=b.hide==together;
         const bool auto_hide=visual_hide(b.hide);
         const bool compact=minimal_clock(b);
         const auto time=motion::clock_bounds(groups_[2].bounds,width);
         const bool clock_hover=compact && inside && time.contains(x,6);
         const bool returning=compact && inside && tray_motion_.returning(time,x,now);
+        const bool over_player=inside && player_present_ && motion::player_hitbox(player,!islands).contains(x);
+        const bool tray_overflow=overflow && MonitorFromWindow(foreground,MONITOR_DEFAULTTONULL)==MonitorFromWindow(bar_,MONITOR_DEFAULTTONEAREST);
         const bool shared_hover=inside && (edge_hover || clock_hover || groups_[1].gate.visible);
         const double top=std::min(settings_.inset,std::max(0.,(height-32)/2)),body=height-2*top;
         const Number rules[]{b.player,b.apps,b.tray};
@@ -367,16 +382,27 @@
             const bool present=i || player_present_;
             const bool hover=inside && bounds.contains(x,6);
             const bool time_only=i==2 && compact;
-            const bool local_hold=protect || (time_only && returning) || (!i && (popup || flash || force_until_>now)) || (i==1 && alert);
+            bool local_hold=protect || (!i && (popup || flash || force_until_>now)) || (i==1 && alert);
+            if(i==2){
+                const TrayInteraction interaction{
+                    dragging && (clock_hover || (hover && g.gate.visible)),
+                    focus && !popup && tray_has_focus(),tray_overflow,menu || xaml_popup,
+                    popup || (dragging && over_player)
+                };
+                local_hold=returning || interaction.hold(g.gate.visible);
+            }
             const bool over_indicator=edge_hover && std::abs(x-bounds.mid())<=b.length*.58;
-            const bool wake=time_only?(clock_hover || (hover && (edge_hover || g.gate.visible))):
+            const bool wake=time_only?(clock_hover || (hover && (edge_hover || g.gate.visible)) ||
+                                        (group && edge_hover && !over_player && !popup)):
                 (over_indicator || (hover && (edge_hover || g.gate.visible)));
-            if(!group){
+            // Even in grouped mode the clock has its own expanded state.
+            const bool shared_gate=group && !time_only;
+            if(!shared_gate){
                 const bool fixed=!auto_hide && !time_only;
-                const auto want=wants_open(time_only?automatic:rules[i],wake,local_hold || (dragging && g.gate.visible),conditions[i]);
+                const auto want=wants_open(time_only?automatic:rules[i],wake,local_hold || (i!=2 && dragging && g.gate.visible),conditions[i]);
                 g.gate.update(fixed || want,fixed || local_hold,now,b);
             }
-            const bool shown=(!full || !auto_hide || protect || popup) && (group?groups_[1].gate.visible:g.gate.visible);
+            const bool shown=(!full || !auto_hide || protect || popup) && (shared_gate?groups_[1].gate.visible:g.gate.visible);
             auto motion_style=b;
             if(started_)motion_style.intro=0;
             const bool clock=time_only && !shown && !full;

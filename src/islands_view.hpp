@@ -128,6 +128,11 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         clock_text_.Foreground(tray_ink);
         for(auto& item:batteries_){
             item.label.Foreground(tray_ink);item.level={};
+            if(!settings_.battery_background){
+                item.box.Background(nullptr);
+                round_border(item.box,0);
+                continue;
+            }
             const bool floating=settings_.mode==AppearanceMode::islands;
             auto tint=native_dark?Color{24,255,255,255}:Color{17,0,0,0};
             if(floating){

@@ -282,6 +282,10 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
             islands::select_clock(app->settings,SendMessageW(app->minimal_time,BM_GETCHECK,0,0)==BST_CHECKED);
             app->load_options();app->layout();app->settings_changed();
         }return 0;
+        case App::battery_background_id:if(HIWORD(wparam)==BN_CLICKED){
+            app->settings.battery_background=SendMessageW(app->battery_background,BM_GETCHECK,0,0)==BST_CHECKED;
+            app->settings_changed();
+        }return 0;
         case App::battery_id:if(HIWORD(wparam)==CBN_SELCHANGE){
             const auto selected=SendMessageW(app->battery_mode,CB_GETCURSEL,0,0);
             if(selected<0 || selected>islands::all_devices)return 0;

@@ -41,14 +41,15 @@ int wmain(int argc,wchar_t** argv) try {
     verify(current);
     const auto original=contents(current);
     using islands::profiles::import_file;
-    for(const auto input:{"","[Other]\nX=4\n","[Appearance]\nOpacity=oops\nRadius=22\n"}){
+    for(const auto input:{"","[Other]\nX=4\n","[Appearance]\nOpacity=oops\nRadius=22\n","[Appearance]\nBatteryBackground=oops\nRadius=22\n"}){
         std::ofstream(src)<<input;
         require(import_file(src,current)==ERROR_INVALID_DATA && contents(current)==original,"Bad import replaced settings");
     }
-    std::ofstream(src)<<"[Appearance]\nRadius=17\nOpacity=74\n";
+    std::ofstream(src)<<"[Appearance]\nRadius=17\nOpacity=74\nBatteryBackground=0\n";
     const auto imported=contents(src);
     require(import_file(src,current)==ERROR_SUCCESS && contents(backup)==original && contents(current)==imported,"Import failed");
     require(islands::load_settings(current.wstring()).radius==17,"Old profile cached after import");
+    require(!islands::load_settings(current.wstring()).battery_background,"Battery background changed after import");
     const HANDLE lock=CreateFileW(backup.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     require(lock!=INVALID_HANDLE_VALUE,"Cannot lock backup");
     const auto result=import_file(backup,current);

@@ -28,6 +28,7 @@ inline Settings load_settings(const std::wstring& path=config_path(),bool theme_
     value.radius=read(L"Radius",12);value.inset=read(L"Inset",4);value.opacity=read(L"Opacity",90)/100.;value.animation_ms=read(L"AnimationMs",180);value.advanced=read(L"Advanced",0);
     value.mode=static_cast<AppearanceMode>(read(L"Mode",0));value.compact_background=read(L"CompactBackground",0);
     value.player_outline=read(L"PlayerOutline",0);
+    value.battery_background=read(L"BatteryBackground",1);
     value.popup_blur=read(L"PopupBlur",24);
     value.popup_opacity=read(L"PopupOpacity",90)/100.;value.popup_radius=read(L"PopupRadius",12);value.popup_outline=read(L"PopupOutline",1);
     value.popup_visualizer=read(L"PopupVisualizer",0);
@@ -59,6 +60,7 @@ inline bool save_settings(Settings value,const std::wstring& path=config_path(),
     write(L"Radius",static_cast<int>(value.radius));write(L"Inset",static_cast<int>(value.inset));write(L"Opacity",opacity_percent(value.opacity));write(L"AnimationMs",value.animation_ms);write(L"Advanced",value.advanced);
     write(L"Mode",static_cast<int>(value.mode));write(L"CompactBackground",value.compact_background);
     write(L"PlayerOutline",value.player_outline);
+    write(L"BatteryBackground",value.battery_background);
     write(L"PopupBlur",value.popup_blur);
     write(L"PopupOpacity",opacity_percent(value.popup_opacity));write(L"PopupRadius",static_cast<int>(value.popup_radius));write(L"PopupOutline",value.popup_outline);
     write(L"PopupVisualizer",value.popup_visualizer);

@@ -43,6 +43,7 @@ int main(){
     assert(GetTempFileNameW(folder,L"STB",0,theme));
     assert(WritePrivateProfileStringW(L"Appearance",L"Radius",L"21",path));
     auto s=load_settings(path);
+    assert(s.battery_background==1);
     assert(s.radius==21 && s.behavior.hide==stationary && s.mode==AppearanceMode::player_only);
     s.behavior.hide=separate;s.behavior.theme=glass;s.behavior.tray=contextual;s.behavior.spectrum=2;
     s.behavior.alpha=95;s.behavior.thickness=0;s.behavior.duration=480;
@@ -68,9 +69,11 @@ int main(){
     assert(load_settings(path).behavior.hide==stationary);
     s.mode=AppearanceMode::windows;s.compact_background=1;
     s.behavior.clock=1;s.behavior.devices=all_devices;s.behavior.alerts=1;
+    s.battery_background=0;
     assert(save_settings(s,path));
     const auto native=load_settings(path);
     assert(native.mode==AppearanceMode::windows && native.behavior==s.behavior);
+    assert(!native.battery_background && native.popup_outline==s.popup_outline && native.player_outline==s.player_outline);
     for(auto display:{L"DISPLAY1",L"DISPLAY2"}){
         const auto bar=appearance(native,display);
         assert(bar.mode==AppearanceMode::windows && !bar.compact_background);
@@ -78,10 +81,13 @@ int main(){
     }
     assert(appearance(native,L"DISPLAY2").behavior.devices==all_devices);
     assert(save_settings(native,theme,true));
+    assert(!load_settings(theme,true).battery_background);
     assert(!load_settings(theme,true).behavior.devices && !load_settings(theme,true).behavior.clock);
     assert(WritePrivateProfileStringW(L"Behavior",L"DeviceBattery",L"42",path));
     assert(WritePrivateProfileStringW(L"Behavior",L"MinimalClock",L"2",path));
     assert(!load_settings(path).behavior.devices && !load_settings(path).behavior.clock);
+    s.battery_background=1;
+    assert(save_settings(s,path) && load_settings(path).battery_background==1);
     DeleteFileW(path);DeleteFileW(theme);
     std::cout<<"Windows settings tests passed\n";
 }

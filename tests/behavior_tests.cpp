@@ -48,6 +48,21 @@ static void visibility(){
     std::array<Gate,3> separate_gates;
     separate_gates[1].update(false,true,20,b);
     assert(separate_gates[0].visible && !separate_gates[1].visible && separate_gates[2].visible);
+    // A mouse press may capture the taskbar before the player popup opens.
+    TrayInteraction input;
+    input.menu=true;
+    assert(!input.hold(false) && input.hold(true));
+    input.player=true;
+    assert(!input.hold(false) && !input.hold(true));
+    input.focused=true;
+    assert(!input.hold(false));
+    input.pressed=true;
+    assert(input.hold(false));
+    input={};input.focused=true;
+    assert(input.hold(false));
+    input={};input.overflow=true;
+    assert(input.hold(true));
+    input={};assert(!input.hold(true) && !input.hold(false));
 }
 static void scenarios(){
     Behavior b;b.announce=b.lyrics=b.alerts=b.magnet=1;

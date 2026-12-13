@@ -11,7 +11,7 @@ namespace fs=std::filesystem;
 inline bool recognizable(const fs::path& file) {
     constexpr const wchar_t* keys[]{
         L"Radius", L"Inset", L"Opacity", L"AnimationMs", L"Advanced", L"Mode",
-        L"CompactBackground", L"PlayerOutline", L"PopupBlur", L"PopupOpacity",
+        L"CompactBackground", L"PlayerOutline", L"BatteryBackground", L"PopupBlur", L"PopupOpacity",
         L"PopupRadius", L"PopupOutline", L"PopupVisualizer", L"PopupGap", L"IslandBlur",
         L"AppsAutoSize", L"AppsWidth", L"Radius0", L"Radius1", L"Radius2",
         L"Opacity0", L"Opacity1", L"Opacity2"

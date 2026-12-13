@@ -91,6 +91,14 @@ struct Gate {
 inline bool wants_open(Number rule, bool hover, bool interaction, bool condition) {
     return interaction || hover || rule==pinned || (rule==contextual && condition);
 }
+// Mouse capture, taskbar activation and XAML popup windows are shared by
+// the player and the tray. Only an interaction with the tray may wake it.
+struct TrayInteraction {
+    bool pressed=false,focused=false,overflow=false,menu=false,player=false;
+    bool hold(bool open)const{
+        return pressed || overflow || (!player && (focused || (open && menu)));
+    }
+};
 inline Number rule_for(std::wstring_view rules, std::wstring_view exe, Number fallback){
     if(exe.empty())return fallback;
     while(!rules.empty()){

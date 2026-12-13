@@ -1,7 +1,7 @@
     islands::modern::Palette palette=islands::modern::Palette::system();
     HWND body=nullptr,apps_auto=nullptr,about=nullptr,about_hint=nullptr,folder=nullptr,advanced_hint=nullptr,mode_link=nullptr;
-    HWND minimal_time=nullptr,battery_mode=nullptr,battery_label=nullptr,battery_status=nullptr;
-    static constexpr int clock_id=93,battery_id=94;
+    HWND minimal_time=nullptr,battery_mode=nullptr,battery_label=nullptr,battery_status=nullptr,battery_background=nullptr;
+    static constexpr int clock_id=93,battery_id=94,battery_background_id=98;
     struct Placement{HWND window;int x,y,width,height;};
     std::vector<Placement> placements;
     std::array<HWND,8> navigation{};
@@ -65,6 +65,7 @@
         battery_label=control(L"STATIC",L"Заряд устройств рядом с треем",SS_LEFT,95);
         battery_mode=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,battery_id);
         for(const auto item:{L"Не показывать",L"Наушники и другое устройство вывода",L"Устройства Logitech",L"Аудио и Logitech"})option_item(battery_mode,item);
+        battery_background=control(L"BUTTON",L"Фон и рамка индикатора заряда",BS_AUTOCHECKBOX|WS_TABSTOP,battery_background_id);
         battery_status=control(L"STATIC",L"",SS_LEFT|SS_NOPREFIX,96);
         compact=control(L"BUTTON",L"Тонкий фон штатной панели",BS_AUTOCHECKBOX|WS_TABSTOP,compact_id);outline=control(L"BUTTON",L"Рамка плеера на штатной панели",BS_AUTOCHECKBOX|WS_TABSTOP,outline_id);
         advanced=control(L"BUTTON",L"Отдельное оформление островков",BS_AUTOCHECKBOX|WS_TABSTOP,advanced_id);
@@ -148,9 +149,13 @@
                 L"Плеер занимает свободное место рядом с приложениями. Фон и значки сохраняют оформление Windows.");
             card(200,60);show(minimal_time,24,215,w,30);
             const bool devices=settings.behavior.devices!=0;
-            card(272,devices?148:82);show(battery_label,24,284,w,22);show(battery_mode,24,311,w,170);
-            if(devices)show(battery_status,24,347,w,66);
-            const int sizes=devices?432:366;
+            const int battery_height=devices?182:82;
+            card(272,battery_height);show(battery_label,24,284,w,22);show(battery_mode,24,311,w,170);
+            if(devices){
+                show(battery_background,24,346,w,28);
+                show(battery_status,24,381,w,66);
+            }
+            const int sizes=272+battery_height+12;
             const bool common_radius=!islands || !settings.advanced;
             const bool motion=!native || islands::minimal_clock(display.behavior) || devices || display.behavior.alerts;
             const int size_height=native?(motion?70:0):common_radius?174:122;

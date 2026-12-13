@@ -9,7 +9,7 @@
 
 namespace islands {
 inline constexpr std::uint32_t protocol_magic = 0x54424953;
-inline constexpr std::uint32_t protocol_version = 14;
+inline constexpr std::uint32_t protocol_version = 15;
 inline constexpr CLSID provider_id{0xa8a50f94, 0x9f11, 0x4f91, {0x97, 0x42, 0x62, 0xe7, 0xae, 0xc4, 0x81, 0xbd}};
 enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media, sleep_timer };
 enum class Phase : LONG { waiting, attached, probing, verified, active, disabled, failed };
@@ -30,6 +30,7 @@ struct Settings {
     AppearanceMode mode = AppearanceMode::player_only;
     std::uint32_t compact_background = 0;
     std::uint32_t player_outline = 0;
+    std::uint32_t battery_background = 1;
     std::uint32_t popup_blur = 24;
     double popup_opacity = .9;
     double popup_radius = 12;
@@ -52,6 +53,7 @@ inline Settings normalize(Settings value) {
     if(value.mode!=AppearanceMode::islands && value.mode!=AppearanceMode::windows)value.mode=AppearanceMode::player_only;
     value.compact_background=value.compact_background?1:0;
     value.player_outline=value.player_outline?1:0;
+    value.battery_background=value.battery_background?1:0;
     value.popup_blur=std::min(value.popup_blur,48u);
     value.popup_opacity=limit(value.popup_opacity,0,1,.9);value.popup_radius=limit(value.popup_radius,0,24,12);value.popup_outline=value.popup_outline?1:0;
     value.popup_visualizer=value.popup_visualizer?1:0;
