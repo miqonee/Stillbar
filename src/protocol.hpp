@@ -9,12 +9,13 @@
 
 namespace islands {
 inline constexpr std::uint32_t protocol_magic = 0x54424953;
-inline constexpr std::uint32_t protocol_version = 15;
+inline constexpr std::uint32_t protocol_version = 16;
 inline constexpr CLSID provider_id{0xa8a50f94, 0x9f11, 0x4f91, {0x97, 0x42, 0x62, 0xe7, 0xae, 0xc4, 0x81, 0xbd}};
 enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media, sleep_timer };
 enum class Phase : LONG { waiting, attached, probing, verified, active, disabled, failed };
 enum class AppearanceMode : std::uint32_t { player_only, islands, windows };
 
+inline constexpr Number monitor_off=presentation+2; // 0 inherits, 1..6 select profiles.
 struct MonitorRule {wchar_t device[32]{}; Number profile=0;};
 struct Settings {
     Behavior behavior;
@@ -46,7 +47,7 @@ struct Settings {
 inline Settings normalize(Settings value) {
     validate(value.behavior);
     value.preferred[255]=value.player_device[31]=value.rules[511]=0;
-    for(auto& d:value.displays){d.device[31]=0;if(d.profile>6)d.profile=0;}
+    for(auto& d:value.displays){d.device[31]=0;if(d.profile>monitor_off)d.profile=0;}
     const auto limit=[](double number,double low,double high,double fallback){return std::isfinite(number)?std::clamp(number,low,high):fallback;};
     value.radius=limit(value.radius,0,24,12);value.inset=limit(value.inset,0,16,4);value.opacity=limit(value.opacity,0,1,.9);
     value.animation_ms=std::min(value.animation_ms,400u);value.advanced=value.advanced?1:0;

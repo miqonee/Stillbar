@@ -6,6 +6,48 @@
 #include <iostream>
 
 using namespace islands;
+static void screens(){
+    const auto primary=LR"(\\.\DISPLAY1)",secondary=LR"(\\.\DISPLAY5)";
+    Settings s;
+    std::vector<MonitorTarget> screens{{secondary,false},{primary,true}};
+    assert(player_monitor(s,screens)==1);
+    assert(player_monitor(s,{{secondary,false}})==-1);
+    assert(player_monitor(s,{})==-1);
+    wcscpy_s(s.player_device,secondary);
+    assert(player_monitor(s,screens)==0);
+    assert(player_monitor(s,{{primary,true}})==0);
+    assert(set_monitor_profile(s,secondary,music+1));
+    assert(set_monitor_profile(s,primary,minimal+1));
+    assert(appearance(s,secondary).behavior.profile==music && appearance(s,primary).behavior.profile==minimal);
+    s.behavior.primary_only=1;
+    assert(player_monitor(s,screens)==1 && !monitor_enabled(s,secondary,false));
+    assert(monitor_enabled(s,primary,true) && !monitor_enabled(s,L"",true));
+    std::swap(screens[0],screens[1]);
+    assert(player_monitor(s,screens)==0);
+    screens[1].primary=true;screens[0].primary=false;
+    assert(player_monitor(s,screens)==1 && !monitor_enabled(s,primary,false));
+    s.behavior.primary_only=0;screens[1].primary=false;screens[0].primary=true;
+    assert(set_monitor_profile(s,secondary,monitor_off));
+    assert(player_monitor(s,screens)==0 && !monitor_enabled(s,secondary,false));
+    assert(set_monitor_profile(s,primary,monitor_off));
+    assert(player_monitor(s,screens)==-1);
+    assert(set_monitor_profile(s,primary,0));
+    assert(monitor_enabled(s,primary,true));
+    assert(!set_monitor_profile(s,L"",music+1) && !set_monitor_profile(s,primary,monitor_off+1));
+    Settings full;
+    for(int i=0;i<8;++i)assert(set_monitor_profile(full,(L"DISPLAY"+std::to_wstring(i)).c_str(),music+1));
+    assert(!set_monitor_profile(full,L"NEW",1) && monitor_profile(full,L"DISPLAY0")==music+1);
+    // Both monitors have the same physical width. A secondary peer reporting
+    // (0,0) must not win the primary when scale and height disagree.
+    assert(taskbar_match_cost(2560,48,1,96,2560,48,false)<taskbar_match_cost(2560,48,1,144,2560,72,true));
+    assert(taskbar_match_cost(1706.67,48,1.5,144,2560,72,false)<taskbar_match_cost(1706.67,48,1.5,96,2560,48,true));
+    assert(taskbar_match_cost(2560,48,1,96,2560,48,true)<taskbar_match_cost(2560,48,1,96,2560,48,false));
+    MONITORINFOEXW mi{};mi.rcMonitor={-2560,0,0,1440};wcscpy_s(mi.szDevice,secondary);
+    assert(monitor_label(mi,96)==L"Слева · 2560 × 1440 · 100% · DISPLAY5");
+    mi.dwFlags=MONITORINFOF_PRIMARY;mi.rcMonitor={0,0,2560,1600};wcscpy_s(mi.szDevice,primary);
+    assert(monitor_label(mi,144)==L"Основной · 2560 × 1600 · 150% · DISPLAY1");
+    std::cout<<"PASS: monitor choice, reordered and missing displays, primary change, opt-out and mixed DPI\n";
+}
 static void combinations(){
     Settings s;
     s.mode=AppearanceMode::islands;
@@ -36,6 +78,7 @@ static void combinations(){
     }
 }
 int main(){
+    screens();
     combinations();
     wchar_t folder[MAX_PATH]{},path[MAX_PATH]{},theme[MAX_PATH]{};
     assert(GetTempPathW(MAX_PATH,folder));
@@ -88,6 +131,13 @@ int main(){
     assert(!load_settings(path).behavior.devices && !load_settings(path).behavior.clock);
     s.battery_background=1;
     assert(save_settings(s,path) && load_settings(path).battery_background==1);
+    s.behavior.primary_only=1;
+    assert(set_monitor_profile(s,L"DISPLAY2",monitor_off));
+    assert(save_settings(s,path));
+    const auto single=load_settings(path);
+    assert(single.behavior.primary_only==1 && monitor_profile(single,L"DISPLAY2")==monitor_off);
+    assert(!monitor_enabled(single,L"DISPLAY2",false) && monitor_enabled(single,L"DISPLAY1",true));
+    assert(save_settings(single,theme,true) && !load_settings(theme,true).behavior.primary_only);
     DeleteFileW(path);DeleteFileW(theme);
     std::cout<<"Windows settings tests passed\n";
 }

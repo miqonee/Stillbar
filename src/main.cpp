@@ -236,7 +236,9 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     if(message==WM_NCCREATE){app=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);app->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(app));}
     if(!app)return DefWindowProcW(window,message,wparam,lparam);
     if(message==app->shell_message && message && wparam==HSHELL_FLASH){app->events.live.attention_until=GetTickCount64()+3500;return 0;}
-    if(message==app->taskbar_created && app->taskbar_created){app->taskbar_ready(GetTickCount64(),true);return 0;}
+    if(message==app->taskbar_created && app->taskbar_created){
+        const auto now=GetTickCount64();app->taskbar_ready(now,true);app->display_deadline=now+1000;return 0;
+    }
     switch(message){
     case WM_CREATE:app->create_controls();app->tray(NIM_ADD);app->start_desktop();return 0;
     case WM_ACTIVATE:

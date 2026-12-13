@@ -40,7 +40,6 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     Handle command;
     Handle owner;
     Handle restored{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
-    Handle root_found{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
     Handle registration;
     islands::SharedState* shared = nullptr;
     winrt::com_ptr<IXamlDiagnostics> diagnostics;
@@ -64,8 +63,14 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     bool discovery_finished = false;
     bool applied_checked = false;
     std::shared_ptr<islands::IslandsView> view;
-    std::vector<wux::FrameworkElement> extra_frames;
-    std::vector<std::shared_ptr<islands::IslandsView>> views;
+    struct Panel {
+        HWND window;
+        wux::FrameworkElement root;
+        std::shared_ptr<islands::IslandsView> item;
+    };
+    std::vector<Panel> panels;
+    islands::MediaCommands panel_commands;
+    islands::Settings panel_settings;
     std::shared_ptr<islands::MediaService> media;
     std::vector<std::shared_ptr<islands::AsyncTasks>> tasks;
 
@@ -105,34 +110,74 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         try{if(readiness_timer){readiness_timer.Stop();if(readiness_tick.value)readiness_timer.Tick(readiness_tick);}}catch(...){}
         readiness_tick={};readiness_timer=nullptr;candidates.clear();
     }
+    void refresh_panels(){
+        auto bars=islands::taskbars();
+        std::erase_if(bars,[](HWND bar){return GetWindowThreadProcessId(bar,nullptr)!=GetCurrentThreadId();});
+        bool panels_changed=false;
+        std::erase_if(panels,[&](auto& panel){
+            const auto match=std::find(bars.begin(),bars.end(),panel.window);
+            if(match!=bars.end() && panel.root.XamlRoot()){bars.erase(match);return false;}
+            if(panel.item)panel.item->close();
+            panels_changed=true;return true;
+        });
+        for(const auto& weak:candidates)if(const auto next=weak.get()){
+            if(bars.empty())break;
+            if(!islands::resolve_taskbar_tree(next).ready())continue;
+            if(std::any_of(panels.begin(),panels.end(),[&](const auto& panel){return panel.root.XamlRoot()==next.XamlRoot();}))continue;
+            if(const auto bar=match_bar(next,bars)){panels.push_back({bar,next,{}});panels_changed=true;}
+        }
+        if(panels_changed && media)configure_views(panel_settings);
+        if(bars.empty() || std::chrono::steady_clock::now()-readiness_started>=std::chrono::seconds(8))stop_readiness();
+    }
     void check_readiness() noexcept {
-        if(stopping || discovery_finished)return;
+        if(stopping)return;
+        if(discovery_finished){
+            try{refresh_panels();}catch(...){stop_readiness();}
+            return;
+        }
         try{
             ++readiness_checks;
+            std::vector<wux::FrameworkElement> ready;
             for(const auto& weak:candidates)if(const auto candidate=weak.get()){
                 const auto tree=islands::resolve_taskbar_tree(candidate);
                 if(tree.ready()){
-                    const auto count=islands::taskbars().size();
-                    if(count>1 && std::chrono::steady_clock::now()-readiness_started<std::chrono::milliseconds(450))return;
-                    frame=candidate;
-                    for(const auto& other:candidates)if(auto next=other.get();next && next!=frame && next.XamlRoot()!=frame.XamlRoot()){
-                        if(islands::resolve_taskbar_tree(next).ready())extra_frames.push_back(next);
-                    }
-                    discovery_finished=true;stop_readiness();probe(tree.grid);return;
+                    if(std::none_of(ready.begin(),ready.end(),[&](const auto& current){return current.XamlRoot()==candidate.XamlRoot();}))
+                        ready.push_back(candidate);
+                }else missing_part=tree.missing();
+            }
+            if(!ready.empty()){
+                auto bars=islands::taskbars();
+                std::erase_if(bars,[](HWND bar){return GetWindowThreadProcessId(bar,nullptr)!=GetCurrentThreadId();});
+                const auto elapsed=std::chrono::steady_clock::now()-readiness_started;
+                // The secondary frame can be ready first during logon.
+                if(ready.size()<bars.size() && elapsed<std::chrono::seconds(5))return;
+                std::vector<Panel> found;
+                for(const auto& candidate:ready){
+                    if(bars.empty())break;
+                    if(const auto bar=match_bar(candidate,bars))found.push_back({bar,candidate,{}});
                 }
-                missing_part=tree.missing();
+                const auto main=std::find_if(found.begin(),found.end(),[](const auto& panel){
+                    return (islands::monitor_info(panel.window).dwFlags&MONITORINFOF_PRIMARY)!=0;
+                });
+                if(main!=found.end() || (!found.empty() && !shared->settings.behavior.primary_only && elapsed>=std::chrono::seconds(5))){
+                    frame=(main==found.end()?found.front():*main).root;
+                    panels=std::move(found);
+                    discovery_finished=true;stop_readiness();probe(islands::resolve_taskbar_tree(frame).grid);return;
+                }
+                missing_part=L"панель основного монитора";
             }
             if(std::chrono::steady_clock::now()-readiness_started>=std::chrono::seconds(8)){
                 discovery_finished=true;stop_readiness();inspect_tree();
                 const auto detail=L"Готовность панели: "+missing_part+L" недоступен после ожидания 8 с. Диагностика: native-tree.txt.";
-                report(islands::Phase::failed,HRESULT_FROM_WIN32(ERROR_NOT_FOUND),detail.c_str());SetEvent(root_found.get());
+                report(islands::Phase::failed,HRESULT_FROM_WIN32(ERROR_NOT_FOUND),detail.c_str());
             }
-        }catch(...){discovery_finished=true;stop_readiness();report(islands::Phase::failed,winrt::to_hresult(),L"Не удалось проверить готовность XAML-дерева панели.");SetEvent(root_found.get());}
+        }catch(...){discovery_finished=true;stop_readiness();report(islands::Phase::failed,winrt::to_hresult(),L"Не удалось проверить готовность XAML-дерева панели.");}
     }
     void consider_frame(wux::FrameworkElement candidate) {
         DWORD expected=0;const auto thread=GetCurrentThreadId();
         if(!discovery_thread.compare_exchange_strong(expected,thread) && expected!=thread)return;
-        if(stopping || discovery_finished)return;
+        if(stopping || (discovery_finished && !shared->probe_passed))return;
+        for(const auto& panel:panels)if(panel.root==candidate)return;
         for(const auto& weak:candidates)if(weak.get()==candidate)return;
         if(!frame)frame=candidate;
         candidates.push_back(winrt::make_weak(candidate));
@@ -140,7 +185,8 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         if(!readiness_timer){
             readiness_started=std::chrono::steady_clock::now();readiness_timer=wux::DispatcherTimer{};readiness_timer.Interval(std::chrono::milliseconds(50));
             const auto weak=weak_from_this();readiness_tick=readiness_timer.Tick([weak](auto&&,auto&&){if(auto self=weak.lock())self->check_readiness();});
-            report(islands::Phase::attached,S_OK,L"TaskbarFrame найден. Ожидание RootGrid, списка приложений и системного трея…");readiness_timer.Start();
+            if(!discovery_finished)report(islands::Phase::attached,S_OK,L"TaskbarFrame найден. Ожидание RootGrid, списка приложений и системного трея…");
+            readiness_timer.Start();
         }
         check_readiness();
     }
@@ -182,7 +228,14 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             if(!root)return;
             dump_tree(root,output,root);
             output<<L"discovery checks="<<readiness_checks<<L" missing="<<missing_part<<L" composition_diag_disabled_reads="<<islands::element_diagnostics::reads.load()<<L" registry_imports_restored="<<islands::element_diagnostics::imports_restored.load()<<L"\n";
-            for(const auto& item:views)output<<islands::monitor_info(item->taskbar()).szDevice<<L" "<<item->describe()<<L"\n";
+            for(const auto& panel:panels){
+                const auto mi=islands::monitor_info(panel.window);
+                output<<mi.szDevice<<L" primary="<<((mi.dwFlags&MONITORINFOF_PRIMARY)!=0)
+                    <<L" dpi="<<GetDpiForWindow(panel.window)<<L" scale="<<panel.root.XamlRoot().RasterizationScale()
+                    <<L" enabled="<<static_cast<bool>(panel.item)<<L" player="<<(panel.item && panel.item==view)
+                    <<L" profile="<<islands::monitor_profile(shared->settings,mi.szDevice)<<L"\n";
+                if(panel.item)output<<panel.item->describe()<<L"\n";
+            }
         }catch(...){}
     }
     void finish_probe() {
@@ -196,7 +249,6 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             InterlockedExchange(&shared->probe_passed,1);
             report(islands::Phase::verified,S_OK,L"PASS: taskbar CornerRadius changed through an animation and restored; original local value/binding preserved.");
         } else report(islands::Phase::failed,E_FAIL,L"FAIL: the radius override or exact restoration could not be verified.");
-        SetEvent(root_found.get());
     }
     void probe(controls::Grid ready_grid) try {
         if(stopping || !frame || storyboard) return;
@@ -227,37 +279,59 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
                     if(!self->applied_checked) { self->finish_probe(); return; }
                     self->storyboard.Stop();
                 } else self->finish_probe();
-            } catch(...) { self->restore(); self->report(islands::Phase::failed,winrt::to_hresult(),L"XAML rejected the reversible property test.");SetEvent(self->root_found.get()); }
+            } catch(...) { self->restore(); self->report(islands::Phase::failed,winrt::to_hresult(),L"XAML rejected the reversible property test."); }
         });
         timer.Start();
-    } catch(...) { restore(); report(islands::Phase::failed,winrt::to_hresult(),L"Unable to create the reversible CornerRadius override.");SetEvent(root_found.get()); }
+    } catch(...) { restore(); report(islands::Phase::failed,winrt::to_hresult(),L"Unable to create the reversible CornerRadius override."); }
 
     void restore() noexcept {
         stop_readiness();
         if(media){media->close();media.reset();}
-        for(auto& item:views)item->close();
-        views.clear();view.reset();
+        for(auto& panel:panels)if(panel.item){panel.item->close();panel.item.reset();}
+        panel_commands={};view.reset();
         try { if(timer){timer.Stop();if(tick_token.value)timer.Tick(tick_token);} if(storyboard)storyboard.Stop(); } catch(...) {}
         tick_token={};
     }
     void configure_views(islands::Settings settings) {
-        settings=islands::normalize(settings);
-        if(views.empty())return;
-        view=views.front();
-        for(const auto& item:views)if(islands::monitor_info(item->taskbar()).dwFlags&MONITORINFOF_PRIMARY)view=item;
-        for(const auto& item:views){
-            const auto mi=islands::monitor_info(item->taskbar());
-            if(settings.player_device[0] && !_wcsicmp(settings.player_device,mi.szDevice))view=item;
+        settings=islands::normalize(settings);panel_settings=settings;
+        std::vector<islands::MonitorTarget> targets;
+        for(const auto& panel:panels){
+            const auto mi=islands::monitor_info(panel.window);
+            targets.push_back({mi.szDevice,(mi.dwFlags&MONITORINFOF_PRIMARY)!=0});
         }
-        for(const auto& item:views){
-            const auto mi=islands::monitor_info(item->taskbar());
-            item->player_screen(item==view);
-            item->apply(islands::appearance(settings,mi.szDevice));
+        const auto player=islands::player_monitor(settings,targets);
+        view.reset();
+        for(std::size_t i=0;i<panels.size();++i){
+            auto& panel=panels[i];
+            const auto& target=targets[i];
+            const bool enabled=islands::monitor_enabled(settings,target.device.c_str(),target.primary);
+            const bool selected=player==static_cast<int>(i);
+            if(!enabled){
+                if(panel.item){panel.item->close();panel.item.reset();}
+                continue;
+            }
+            const auto appearance=islands::appearance(settings,target.device.c_str());
+            if(!panel.item){
+                // Closing one display must not cancel the media service or other displays' artwork.
+                const auto group=std::make_shared<islands::AsyncTasks>();tasks.push_back(group);
+                auto commands=panel_commands;commands.taskbar=panel.window;
+                panel.item=std::make_shared<islands::IslandsView>(panel.root,appearance,group,commands,[weak=weak_from_this()](HRESULT error){
+                    if(auto self=weak.lock()){self->restore();self->report(islands::Phase::failed,error,L"Taskbar layout update failed. Original taskbar restored.");}
+                });
+                panel.item->player_screen(selected);
+                panel.item->start();
+                if(media)panel.item->media(media->snapshot());
+            }else{
+                panel.item->player_screen(selected);
+                panel.item->apply(appearance);
+            }
+            if(selected)view=panel.item;
         }
+        std::erase_if(tasks,[](const auto& group){return group.use_count()==1 && WaitForSingleObject(group->drained(),0)==WAIT_OBJECT_0;});
         if(media)media->prefer(settings.preferred);
     }
     static HWND match_bar(wux::FrameworkElement candidate,std::vector<HWND>& bars) {
-        auto selected=bars.begin();
+        auto selected=bars.end();
         const auto root=candidate.XamlRoot();
         auto best=std::numeric_limits<double>::max();
         HMONITOR peer_monitor=nullptr;
@@ -269,15 +343,17 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         }catch(...){}
         for(auto it=bars.begin();it!=bars.end();++it){
             RECT r{};if(!GetWindowRect(*it,&r))continue;
-            if(peer_monitor && peer_monitor==MonitorFromWindow(*it,MONITOR_DEFAULTTONULL)){selected=it;break;}
-            const auto score=std::abs(root.Size().Width*root.RasterizationScale()-(r.right-r.left))+std::abs(GetDpiForWindow(*it)-root.RasterizationScale()*96);
+            const auto score=islands::taskbar_match_cost(root.Size().Width,root.Size().Height,root.RasterizationScale(),
+                GetDpiForWindow(*it),r.right-r.left,r.bottom-r.top,
+                peer_monitor && peer_monitor==MonitorFromWindow(*it,MONITOR_DEFAULTTONULL));
             if(score<best){best=score;selected=it;}
         }
+        if(selected==bars.end())return nullptr;
         const auto bar=*selected;bars.erase(selected);return bar;
     }
     void enable_ui(islands::Settings settings) {
         if(!shared->probe_passed)winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
-        if(view){configure_views(settings);return;}
+        if(media){configure_views(settings);return;}
         std::erase_if(tasks,[](const auto& group){return WaitForSingleObject(group->drained(),0)==WAIT_OBJECT_0;});
         const auto group=std::make_shared<islands::AsyncTasks>();tasks.push_back(group);
         const auto weak=weak_from_this();
@@ -300,21 +376,10 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             const auto age=GetTickCount()-static_cast<DWORD>(self->shared->audio_tick);
             if(age<250)return std::clamp(static_cast<float>(self->shared->audio_level)/65535.f,0.f,1.f);
         }return 0.f;};
-        auto bars=islands::taskbars();
-        auto attach=[&](wux::FrameworkElement candidate){
-            if(bars.empty())return;
-            commands.taskbar=match_bar(candidate,bars);
-            const auto mi=islands::monitor_info(commands.taskbar);
-            auto item=std::make_shared<islands::IslandsView>(candidate,islands::appearance(settings,mi.szDevice),group,commands,[weak](HRESULT error){
-                if(auto self=weak.lock()){self->restore();self->report(islands::Phase::failed,error,L"Taskbar layout update failed. Original taskbar restored.");}
-            });
-            views.push_back(item);item->start();
-        };
-        attach(frame);
-        for(const auto& candidate:extra_frames)attach(candidate);
-        if(views.empty())winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+        if(panels.empty())winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+        panel_commands=commands;
         configure_views(settings);
-        media=std::make_shared<islands::MediaService>(frame.Dispatcher(),group,[weak](islands::MediaSnapshot snapshot){if(auto self=weak.lock();self && self->view){
+        media=std::make_shared<islands::MediaService>(frame.Dispatcher(),group,[weak](islands::MediaSnapshot snapshot){if(auto self=weak.lock();self && self->media){
             std::wstring sources;
             for(const auto& source:snapshot.sources){auto title=source.title;for(auto& character:title)if(character==L'\t' || character==L'\r' || character==L'\n')character=L' ';sources+=std::to_wstring(source.id)+L"\t"+source.app_id+L"\t"+title+L"\n";}
             InterlockedIncrement(&self->shared->media_sequence);self->shared->media_revision=snapshot.media_revision;self->shared->active_source=snapshot.active_source;
@@ -325,7 +390,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             wcsncpy_s(self->shared->current_title,snapshot.title.c_str(),_TRUNCATE);
             wcsncpy_s(self->shared->current_artist,snapshot.artist.c_str(),_TRUNCATE);
             wcsncpy_s(self->shared->media_sources,sources.c_str(),_TRUNCATE);MemoryBarrier();InterlockedIncrement(&self->shared->media_sequence);
-            for(const auto& item:self->views)item->media(snapshot);
+            for(const auto& panel:self->panels)if(panel.item)panel.item->media(snapshot);
         }});
         media->prefer(settings.preferred);media->start();
         report(islands::Phase::active,S_OK,L"Native taskbar islands enabled. The media island follows the system's current media session.");
@@ -334,7 +399,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         try {
             if(requested==islands::Command::enable)enable_ui(settings);
             else if(requested==islands::Command::disable){restore();report(islands::Phase::disabled,S_OK,L"The native taskbar is restored. Settings remain available.");}
-            else if(requested==islands::Command::apply){if(view)configure_views(settings);}
+            else if(requested==islands::Command::apply){if(media)configure_views(settings);}
             else if(requested==islands::Command::inspect)inspect_tree();
             else if(requested==islands::Command::sleep_timer && media){
                 const auto weak=weak_from_this();
@@ -353,7 +418,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     void stop_ui() noexcept {
         restore();
         for(const auto& group:tasks)group->close();
-        extra_frames.clear();frame=nullptr;grid=nullptr;timer=nullptr;storyboard=nullptr;original_local=nullptr;
+        panels.clear();frame=nullptr;grid=nullptr;timer=nullptr;storyboard=nullptr;original_local=nullptr;
         winrt::clear_factory_cache();
         SetEvent(restored.get());
     }
@@ -405,17 +470,12 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         const auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         std::unique_ptr<WaitContext> held{static_cast<WaitContext*>(context)};
         const auto self=held->runtime;
-        HANDLE handles[]{self->owner.get(),self->command.get(),self->root_found.get()};
-        DWORD handle_count=3;
+        // Keep the single observer until shutdown. A newly plugged-in monitor
+        // gets a new TaskbarFrame without a second connection to Explorer.
+        HANDLE handles[]{self->owner.get(),self->command.get()};
         for(;;){
-            const auto wait=WaitForMultipleObjects(handle_count,handles,FALSE,INFINITE);
+            const auto wait=WaitForMultipleObjects(ARRAYSIZE(handles),handles,FALSE,INFINITE);
             if(wait==WAIT_OBJECT_0)break;
-            if(wait==WAIT_OBJECT_0+2){
-                handle_count=2;
-                const auto result=self->detach_tree();
-                if(FAILED(result)){self->report(islands::Phase::failed,result,L"Unable to detach the discovery callback.");break;}
-                continue;
-            }
             if(wait!=WAIT_OBJECT_0+1)break;
             const auto requested=static_cast<islands::Command>(self->shared->command);
             if(requested==islands::Command::stop)break;
@@ -467,11 +527,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         const auto self=*held;
         try {
             winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            auto result=islands::element_diagnostics::advise(self->service.get(),self->callback.get());
-            for(int attempt=0;result==E_UNEXPECTED && !self->shared->elements_seen && attempt<2;++attempt){
-                if(WaitForSingleObject(self->owner.get(),150)==WAIT_OBJECT_0)break;
-                result=islands::element_diagnostics::advise(self->service.get(),self->callback.get());
-            }
+            const auto result=islands::element_diagnostics::advise(self->service.get(),self->callback.get());
             if(FAILED(result))self->report(islands::Phase::failed,result,result==E_UNEXPECTED?L"Служба XAML Windows отклонила подключение к панели. Для восстановления диагностики перезапустите Проводник и включите панель повторно.":L"Не удалось подписаться на структуру XAML панели: IVisualTreeService::AdviseVisualTreeChange.");
             winrt::uninit_apartment();
         } catch(...) { self->report(islands::Phase::failed,winrt::to_hresult(),L"Unable to register the visual-tree callback."); }
@@ -489,10 +545,10 @@ struct Watcher : winrt::implements<Watcher,IVisualTreeServiceCallback2,winrt::no
     std::weak_ptr<Runtime> owner;
     explicit Watcher(std::shared_ptr<Runtime> value):owner(value){}
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation,VisualElement element,VisualMutationType mutation) noexcept override {
+        if(mutation!=Add || !element.Type || wcscmp(element.Type,L"Taskbar.TaskbarFrame"))return S_OK;
         const auto self=owner.lock();
-        if(!self || self->stopping || mutation!=Add)return S_OK;
+        if(!self || self->stopping)return S_OK;
         InterlockedIncrement(&self->shared->elements_seen);
-        if(!element.Type || wcscmp(element.Type,L"Taskbar.TaskbarFrame"))return S_OK;
         try {
             winrt::com_ptr<IInspectable> object;
             const auto resolved=self->diagnostics->GetIInspectableFromHandle(element.Handle,reinterpret_cast<::IInspectable**>(object.put_void()));
@@ -500,7 +556,7 @@ struct Watcher : winrt::implements<Watcher,IVisualTreeServiceCallback2,winrt::no
             if(winrt::get_class_name(object.as<winrt::Windows::Foundation::IInspectable>())!=L"Taskbar.TaskbarFrame")return S_OK;
             InterlockedIncrement(&self->shared->frames_seen);
             const auto candidate=object.as<wux::FrameworkElement>();const auto weak_frame=winrt::make_weak(candidate);const auto weak=std::weak_ptr<Runtime>{self};
-            candidate.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low,[weak,weak_frame]{if(auto held=weak.lock();held && !held->stopping)try{if(auto element=weak_frame.get())held->consider_frame(element);}catch(...){held->report(islands::Phase::failed,winrt::to_hresult(),L"Не удалось применить шаблон панели перед проверкой готовности.");SetEvent(held->root_found.get());}});
+            candidate.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low,[weak,weak_frame]{if(auto held=weak.lock();held && !held->stopping)try{if(auto element=weak_frame.get())held->consider_frame(element);}catch(...){held->report(islands::Phase::failed,winrt::to_hresult(),L"Не удалось применить шаблон панели перед проверкой готовности.");}});
         } catch(...) { self->report(islands::Phase::failed,winrt::to_hresult(),L"The taskbar root is incompatible with Windows.UI.Xaml."); }
         return S_OK;
     }

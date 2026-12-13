@@ -109,16 +109,10 @@
         const auto now=GetTickCount64();
         if(startup.due(now))taskbar_ready(now,false);
         if(display_deadline && now>=display_deadline){
-            const auto previous_windows=taskbar_windows;
-            const auto previous_devices=monitors;
             display_deadline=0;refresh_monitors();load_options();layout();
-            // Resolution changes can leave every taskbar intact. Its XAML
-            // layout already follows the new size without another attachment.
-            const bool changed=previous_windows!=taskbar_windows || previous_devices!=monitors;
-            if(changed && startup.wanted() && session && session->phase()==islands::Phase::active){
-                const auto result=session->stop();
-                if(SUCCEEDED(result)){session.reset();enable_now();}
-            }
+            // Explorer may reject a second XAML connection in the same process.
+            // The current session owns its taskbar frames, including late additions.
+            if(startup.wanted())apply_now();
         }
         const bool active=session && session->phase()==islands::Phase::active;
         const bool previewing=page==0 && IsWindowVisible(window) && !IsIconic(window);

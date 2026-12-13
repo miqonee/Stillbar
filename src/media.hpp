@@ -399,6 +399,7 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         }catch(...){snapshot_.playback_valid=false;retry(winrt::to_hresult(),metadata);try{publish();}catch(...){}}
     }
 public:
+    const MediaSnapshot& snapshot()const{return snapshot_;}
     MediaService(winrt::Windows::UI::Core::CoreDispatcher dispatcher,std::shared_ptr<AsyncTasks> tasks,std::function<void(MediaSnapshot)> changed):dispatcher_(dispatcher),tasks_(std::move(tasks)),changed_(std::move(changed)){}
     winrt::fire_and_forget start() {
         if(closed_ || starting_ || manager_)co_return;starting_=true;

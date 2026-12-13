@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.hpp"
+#include "monitor_selection.hpp"
 #include <string>
 #include <vector>
 
@@ -12,7 +13,7 @@ inline std::vector<HWND> taskbars(){
 }
 inline MONITORINFOEXW monitor_info(HWND window){
     MONITORINFOEXW mi{};mi.cbSize=sizeof(mi);
-    GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mi);
+    if(window && IsWindow(window))GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mi);
     return mi;
 }
 inline bool window_class_is(HWND window,const wchar_t* type){
@@ -48,7 +49,8 @@ inline COLORREF strip_color(Number color,bool dark){
 
 inline Settings appearance(Settings value, const wchar_t* device){
     auto& b=value.behavior;
-    for(const auto& d:value.displays)if(d.profile && device && !_wcsicmp(device,d.device))b.profile=d.profile-1;
+    const auto profile=monitor_profile(value,device);
+    if(profile && profile<monitor_off)b.profile=profile-1;
     b=resolve(b,value.on_battery!=0);
     if(value.mode==AppearanceMode::windows){
         // Profiles may change while the user wants Explorer's native layout.

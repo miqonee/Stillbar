@@ -94,7 +94,8 @@ public:
             const auto mi=monitor_info(bar);
             const auto b=appearance(settings,mi.szDevice).behavior;
             const auto screen=mi.rcMonitor;RECT rect{};
-            if(!b.thickness || !GetWindowRect(bar,&rect) || screen.bottom-rect.top>6 || fullscreen(GetForegroundWindow(),screen)){
+            if(!monitor_enabled(settings,mi.szDevice,(mi.dwFlags&MONITORINFOF_PRIMARY)!=0) ||
+               !b.thickness || !GetWindowRect(bar,&rect) || screen.bottom-rect.top>6 || fullscreen(GetForegroundWindow(),screen)){
                 if(w)ShowWindow(w,SW_HIDE);continue;
             }
             if(!w)w=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOOLWINDOW|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOPMOST,

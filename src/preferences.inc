@@ -7,14 +7,15 @@
         enum Kind { choice,flag,range,action,shortcut,input } kind;
     };
     std::vector<SettingRow> rows;
-    HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr;
+    HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr,primary_only=nullptr;
     std::array<HWND,8> monitor_controls{};
     std::vector<std::wstring> monitors;
-    std::vector<HWND> taskbar_windows;
+    std::vector<std::wstring> monitor_labels,player_choices;
+    std::wstring primary_device;
     bool loading_options=false,edge_ok=false;
     int drag_index=-1;
     static constexpr int demo_id=490;
-    static constexpr int rule_id=491,screen_id=492,display_first=500;
+    static constexpr int rule_id=491,screen_id=492,primary_id=493,display_first=500;
     enum Action { import_theme=510,export_theme,pin_source,forget_source,sleep_action,lyrics_folder,reset_positions=517 };
 
     static void option_item(HWND box,const wchar_t* label){
@@ -85,6 +86,12 @@
         add_row(2,L"Запомнить активное приложение",nullptr,R::action,{},pin_source);preference=rows.back().editor;
         add_row(2,L"Сбросить приоритет источника",nullptr,R::action,{},forget_source);
         add_row(2,L"Таймер сна · до закрытия Stillbar",nullptr,R::choice,{L"Выключен",L"В конце трека",L"Через 15 минут",L"Через 30 минут",L"Через 60 минут"},sleep_action);
+        add_row(7,L"Показывать Stillbar только на основном мониторе",nullptr,R::flag,{},primary_id);
+        primary_only=rows.back().editor;
+        add_row(7,L"Экран для плеера",nullptr,R::choice,{},screen_id);screen_picker=rows.back().editor;
+        for(unsigned i=0;i<monitor_controls.size();++i){
+            add_row(7,L"Профиль экрана",nullptr,R::choice,{},display_first+i);monitor_controls[i]=rows.back().editor;
+        }
         add_row(7,L"Профиль по умолчанию",&B::profile,R::choice);
         for(const auto profile:islands::profile_names)option_item(rows.back().editor,profile);
         add_row(7,L"Уведомления об устройствах, звуке, питании и раскладке",&B::alerts,R::flag);
@@ -92,23 +99,52 @@
         add_row(7,L"Открыть плеер",&B::player_key,R::shortcut);
         add_row(7,L"Следующий профиль",&B::profile_key,R::shortcut);
         add_row(7,L"Правила приложений · code.exe=2;game.exe=4",nullptr,R::input,{},rule_id);rule_edit=rows.back().editor;
-        add_row(7,L"Экран для плеера",nullptr,R::choice,{L"Основной"},screen_id);screen_picker=rows.back().editor;
-        for(unsigned i=0;i<monitor_controls.size();++i){
-            add_row(7,L"Экран",nullptr,R::choice,{L"Общий профиль"},display_first+i);monitor_controls[i]=rows.back().editor;
-            for(auto profile:islands::profile_names)option_item(monitor_controls[i],profile);
-        }
         refresh_monitors();load_options();
     }
     void refresh_monitors(){
-        monitors.clear();SendMessageW(screen_picker,CB_RESETCONTENT,0,0);option_item(screen_picker,L"Основной");
-        taskbar_windows=islands::taskbars();
-        for(const auto w:taskbar_windows){
+        monitors.clear();monitor_labels.clear();primary_device.clear();
+        for(const auto w:islands::taskbars()){
             const auto mi=islands::monitor_info(w);if(monitors.size()==monitor_controls.size())break;
-            const auto title=L"Экран "+std::to_wstring(monitors.size()+1)+L" · "+mi.szDevice;
-            option_item(screen_picker,title.c_str());
+            if(!mi.szDevice[0] || std::find(monitors.begin(),monitors.end(),mi.szDevice)!=monitors.end())continue;
+            if(mi.dwFlags&MONITORINFOF_PRIMARY)primary_device=mi.szDevice;
+            const auto title=islands::monitor_label(mi,GetDpiForWindow(w));
             for(auto& row:rows)if(row.editor==monitor_controls[monitors.size()])SetWindowTextW(row.label,title.c_str());
-            monitors.emplace_back(mi.szDevice);
+            monitors.emplace_back(mi.szDevice);monitor_labels.push_back(title);
         }
+    }
+    void load_monitors(){
+        const bool only=settings.behavior.primary_only!=0;
+        SendMessageW(primary_only,BM_SETCHECK,only?BST_CHECKED:BST_UNCHECKED,0);
+        SendMessageW(screen_picker,CB_RESETCONTENT,0,0);
+        player_choices.clear();player_choices.emplace_back();
+        option_item(screen_picker,!only && islands::monitor_profile(settings,primary_device.c_str())==islands::monitor_off?
+            L"Основной отключён · выберите экран":L"Основной монитор Windows · автоматически");
+        std::size_t player_index=0;
+        for(std::size_t i=0;i<monitors.size();++i){
+            const auto& device=monitors[i];
+            const bool primary=device==primary_device;
+            const bool enabled=islands::monitor_enabled(settings,device.c_str(),primary);
+            const auto field=monitor_controls[i];
+            auto selected=islands::monitor_profile(settings,device.c_str());
+            SendMessageW(field,CB_RESETCONTENT,0,0);
+            option_item(field,L"Общий профиль");
+            for(auto profile:islands::profile_names)option_item(field,profile);
+            if(!only || !primary)option_item(field,L"Отключить Stillbar на этом экране");
+            if(only && primary && selected==islands::monitor_off)selected=0;
+            SendMessageW(field,CB_SETCURSEL,enabled?selected:islands::monitor_off,0);
+            EnableWindow(field,!only || primary);
+            if(!only && enabled){
+                option_item(screen_picker,monitor_labels[i].c_str());
+                if(!_wcsicmp(settings.player_device,device.c_str()))player_index=player_choices.size();
+                player_choices.push_back(device);
+            }
+        }
+        if(!only && settings.player_device[0] && !player_index){
+            const auto label=L"Экран недоступен · сейчас основной ("+std::wstring(settings.player_device)+L")";
+            option_item(screen_picker,label.c_str());player_index=player_choices.size();player_choices.emplace_back(settings.player_device);
+        }
+        SendMessageW(screen_picker,CB_SETCURSEL,player_index,0);
+        EnableWindow(screen_picker,!only);
     }
     void row_value(const SettingRow& row){
         using B=islands::Behavior;const auto field=row.field;const auto n=settings.behavior.*field;
@@ -135,12 +171,7 @@
         }
         SetWindowTextW(rule_edit,settings.rules);
         SetWindowTextW(preference,settings.preferred[0]?(L"Заменить приоритет · "+std::wstring(settings.preferred)).c_str():L"Запомнить активное приложение");
-        SendMessageW(screen_picker,CB_SETCURSEL,0,0);
-        for(std::size_t i=0;i<monitors.size();++i){
-            if(monitors[i]==settings.player_device)SendMessageW(screen_picker,CB_SETCURSEL,i+1,0);
-            unsigned selected=0;for(const auto& d:settings.displays)if(monitors[i]==d.device)selected=d.profile;
-            SendMessageW(monitor_controls[i],CB_SETCURSEL,selected,0);
-        }
+        load_monitors();
         SendMessageW(GetDlgItem(body,sleep_action),CB_SETCURSEL,sleep_index,0);
         loading_options=false;InvalidateRect(demo,nullptr,FALSE);
     }
@@ -149,7 +180,7 @@
             card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
             SetWindowTextW(page_hint,page==5?L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows.":
                 page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Перетаскивайте островки на макете. На панели интервалы ограничены свободным местом.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
-                L"0 — свой, 1 — минимум, 2 — работа, 3 — музыка, 4 — игры, 5 — презентация. Профиль экрана важнее правила.");
+                L"У каждого экрана свой профиль. Выберите «Отключить Stillbar», чтобы оставить на нём панель Windows.");
             extent=142;
         }
         for(const auto& row:rows)if(row.section==page){
@@ -173,16 +204,25 @@
     bool options_command(int id,int event){
         if(loading_options)return false;
         if(id==rule_id && event==EN_CHANGE){GetWindowTextW(rule_edit,settings.rules,ARRAYSIZE(settings.rules));return true;}
+        if(id==primary_id && event==BN_CLICKED){
+            settings.behavior.primary_only=SendMessageW(primary_only,BM_GETCHECK,0,0)==BST_CHECKED;
+            if(settings.behavior.primary_only)settings.player_device[0]=0;
+            load_monitors();return true;
+        }
         if(id==screen_id && event==CBN_SELCHANGE){
             const auto index=SendMessageW(screen_picker,CB_GETCURSEL,0,0);
-            wcsncpy_s(settings.player_device,index>0?monitors[index-1].c_str():L"",_TRUNCATE);return true;
+            if(settings.behavior.primary_only || index<0 || static_cast<std::size_t>(index)>=player_choices.size())return false;
+            wcsncpy_s(settings.player_device,player_choices[index].c_str(),_TRUNCATE);return true;
         }
         if(id>=display_first && id<display_first+static_cast<int>(monitors.size()) && event==CBN_SELCHANGE){
-            const auto i=id-display_first;auto selected=&settings.displays[i];
-            for(auto& item:settings.displays)if(!item.device[0]){selected=&item;break;}
-            for(auto& item:settings.displays)if(monitors[i]==item.device)selected=&item;
+            const auto i=id-display_first;
             const auto choice=SendMessageW(monitor_controls[i],CB_GETCURSEL,0,0);
-            selected->profile=static_cast<unsigned>(choice);wcsncpy_s(selected->device,choice?monitors[i].c_str():L"",_TRUNCATE);return true;
+            if(choice<0 || choice>islands::monitor_off || !IsWindowEnabled(monitor_controls[i]))return false;
+            if(!islands::set_monitor_profile(settings,monitors[i].c_str(),static_cast<unsigned>(choice))){
+                load_monitors();SetWindowTextW(page_hint,L"Не удалось сохранить профиль. Все восемь мест для экранов заняты.");return false;
+            }
+            if(choice==islands::monitor_off && !_wcsicmp(settings.player_device,monitors[i].c_str()))settings.player_device[0]=0;
+            load_monitors();return true;
         }
         if(id>=import_theme && id<=reset_positions){
             if(id==sleep_action?event==CBN_SELCHANGE:event==BN_CLICKED)option_action(id);
