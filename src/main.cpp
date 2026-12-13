@@ -223,7 +223,11 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     case islands::status_message:
         if(app->session){
             const auto phase=app->session->phase();
-            if(phase==islands::Phase::active)app->sync_edge();
+            if(phase==islands::Phase::active){
+                const auto shared=app->session->shared();
+                if(shared && shared->open_source)app->desktop_tick();
+                else app->sync_edge();
+            }
             if(phase==islands::Phase::disabled || phase==islands::Phase::failed){app->restore_edge();app->sleep_index=0;SendMessageW(GetDlgItem(app->body,App::sleep_action),CB_SETCURSEL,0,0);}
         }
         app->update_status();return 0;

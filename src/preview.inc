@@ -59,6 +59,7 @@
             if(elapsed>2*interval+1050)demo_start=0;
         }
         const auto reveal=preview_clock(b,animate?islands::motion::clock_period(b,current.animation_ms):0);
+        const auto tray_offset=compact_clock?std::lround(std::max(0L,block-clock_width)*(1-reveal)):0L;
         SYSTEMTIME time{};GetLocalTime(&time);
         preview_next_minute=GetTickCount64()+(60-time.wSecond)*1000-time.wMilliseconds;
         const auto badge=[&](int x,int y,int size,COLORREF color){
@@ -76,7 +77,7 @@
             const auto color=blend(base,style,static_cast<int>(100*opacity*(1-hidden)));
             const int radius=px(static_cast<int>(current.advanced?current.radii[i]:current.radius));
             RECT pill=r;
-            if(folded)pill.left+=std::lround(std::max(0L,block-clock_width)*(1-reveal));
+            if(folded)pill.left+=tray_offset;
             if(!i && b.mini){
                 pill.left+=static_cast<long>((block-mini_width)*b.left/100.);
                 pill.right=pill.left+mini_width;
@@ -184,7 +185,7 @@
         }
         if(b.devices && fade<.35){
             const auto& levels=device_monitor.levels;
-            const auto end=preview_bounds[2].left-px(4);
+            const auto end=preview_bounds[2].left+tray_offset-px(compact_clock && !floating?0:4);
             const auto gap=end-preview_bounds[1].right-px(4);
             const auto count=islands::peripherals::fit(levels,static_cast<double>(gap)*96/dpi);
             for(std::size_t i=0;i<count;++i){

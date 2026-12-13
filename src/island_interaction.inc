@@ -19,7 +19,8 @@
     std::array<BatteryBadge,peripherals::Levels{}.size()> batteries_;
     motion::PlayerWidth player_width_;
     motion::MiniHover mini_hover_;
-    motion::Bounds battery_space_,notice_space_;
+    motion::Bounds battery_space_,clock_space_,notice_space_;
+    motion::BatteryDock battery_dock_;
     std::uint64_t next_clock_=0,restore_apps_at_=0,dismissed_layout_=0;
     xaml::Shapes::Ellipse ring_;
     xaml::DispatcherTimer pulse_{nullptr};
@@ -116,7 +117,7 @@
             for(auto& item:batteries_)item.fade.clear(item.box);
             if(pulse_)pulse_.Stop();
         }catch(...){}
-        decorated_=false;mini_hover_={};next_clock_=restore_apps_at_=dismissed_layout_=0;player_width_={};
+        decorated_=false;mini_hover_={};battery_dock_={};next_clock_=restore_apps_at_=dismissed_layout_=0;player_width_={};
     }
     void close_interaction()noexcept{
         reset_interaction();
@@ -164,11 +165,16 @@
         place(clock_badge_,bounds.x,(height-26)/2,bounds.width,26);
     }
     void update_devices(bool show,double height,bool dark,std::uint64_t now) {
-        const auto right=battery_space_.right();
-        const auto count=show?peripherals::fit(live_.batteries,battery_space_.width):0;
+        const auto& tray=groups_[2];
+        const auto duration=can_animate_ && tray.animated?motion::clock_period(settings_.behavior,settings_.animation_ms):0;
+        const bool moved=battery_dock_.update(tray.folded,duration,now);
+        const auto slot=battery_dock_.compact?clock_space_:battery_space_;
+        const auto right=slot.right();
+        const auto count=show?peripherals::fit(live_.batteries,slot.width):0;
         for(std::size_t i=0;i<batteries_.size();++i){
             auto& item=batteries_[i];
             const bool render=i<count;
+            if(moved && item.fade.shown && duration)item.fade.clear(item.box);
             if(render){
                 const auto level=live_.batteries[i];
                 if(level!=item.level){

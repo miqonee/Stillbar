@@ -2,6 +2,11 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.3
+
+- **Открыть источник** находит окно Cent Browser по идентификатору профиля. Если у профиля несколько окон, Stillbar предпочитает то, в заголовке которого виден текущий трек.
+- В режиме **Только время** заряд наушников и других устройств виден рядом с часами. При раскрытии трея он смещается влево, освобождая место для системных значков.
+
 ## Новое в 0.8.2
 
 - Stillbar читает заряд **Logitech PRO X 2 LIGHTSPEED** напрямую через USB-приёмник. Если наушники выключены, в настройках появляется подсказка.
@@ -85,8 +90,8 @@ Use a fresh output directory for each package. The installer test uses a disposa
 Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.1 run
 
 ```powershell
-git tag v0.8.2
-git push origin v0.8.2
+git tag v0.8.3
+git push origin v0.8.3
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.

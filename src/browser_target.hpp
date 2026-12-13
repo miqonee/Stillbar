@@ -42,6 +42,27 @@ inline bool chrome_session(std::wstring_view id) {
     return application_is(name.substr(0,name.find(L'.')),L"chrome") ||
            application_is(name,L"Google.Chrome") || application_is(name,L"chromium.exe");
 }
+inline bool cent_browser_session(std::wstring_view id) {
+    const auto name=application_name(id);
+    return application_is(name.substr(0,name.find(L'.')),L"CentBrowser");
+}
+// Window IDs can distinguish profiles even when every window belongs to one
+// browser process. The track title only breaks ties within an identity tier.
+enum class SourceMatch { none, executable, process, window };
+inline SourceMatch source_match(std::wstring_view app,std::wstring_view window_id,std::wstring_view process_id,
+                                std::wstring_view executable) {
+    if(app.empty())return SourceMatch::none;
+    if(application_is(app,window_id))return SourceMatch::window;
+    const auto name=application_name(app);
+    const bool cent=cent_browser_session(app);
+    const bool chrome_profile=application_is(name.substr(0,7),L"Chrome.") && !application_is(name,L"chrome.exe");
+    if(!window_id.empty() && (cent || chrome_profile))return SourceMatch::none;
+    if(application_is(app,process_id))return SourceMatch::process;
+    if(executable.empty() || cent)return SourceMatch::none;
+    if(application_is(name,executable) || (chrome_session(app) && application_is(executable,L"chrome.exe")))
+        return SourceMatch::executable;
+    return SourceMatch::none;
+}
 inline const browser::Target* browser_bridge(std::wstring_view id) {
     const auto name=application_name(id);
     for(const auto target:{&browser::yandex,&browser::chrome})

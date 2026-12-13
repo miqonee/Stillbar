@@ -274,7 +274,10 @@ class ExpandedPlayer : public std::enable_shared_from_this<ExpandedPlayer> {
         source_link_.Background(Media::SolidColorBrush{winrt::Windows::UI::Colors::Transparent()});
         source_link_.BorderThickness({0});content.Children().Append(source_link_);
         link_token_=source_link_.Click([weak=weak_from_this()](auto&&,auto&&){
-            if(auto self=weak.lock();self && self->commands_.shared)InterlockedExchange(&self->commands_.shared->open_source,1);
+            if(auto self=weak.lock();self && !self->disposed_ && self->commands_.open_source){
+                self->commands_.open_source();
+                self->dismiss();
+            }
         });
         lyric_=player_ui::TextBlock{};next_lyric_=player_ui::TextBlock{};
         for(auto line:{lyric_,next_lyric_}){line.FontSize(12);line.TextWrapping(TextWrapping::Wrap);line.MaxLines(2);

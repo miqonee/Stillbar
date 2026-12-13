@@ -61,6 +61,26 @@ inline Bounds after_player(Bounds slot,double right) {
     const auto next=std::max(slot.x,right+12);
     return {next,std::max(0.,slot.right()-next)};
 }
+inline Bounds battery_slot(Bounds apps,Bounds widget,double player_right,double end) {
+    return free_span(std::max(apps.right(),player_right)+12,end,widget);
+}
+// Leave the native icons their space until the tray finishes fading out.
+// On reveal, vacate the clock area before the first frame of the animation.
+struct BatteryDock {
+    bool compact=false;
+    std::uint64_t move_at=0;
+    bool update(bool folded,Number duration,std::uint64_t now){
+        if(!folded || !duration)move_at=0;
+        else if(!compact){
+            if(!move_at)move_at=now+duration;
+            if(now<move_at)return false;
+            move_at=0;
+        }
+        if(compact==folded)return false;
+        compact=folded;
+        return true;
+    }
+};
 inline Bounds player_hitbox(Bounds player,bool native) {
     if(!native)return player;
     const auto left=std::max(0.,player.x-8);

@@ -286,6 +286,14 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         commands.seek=[weak](std::int64_t position,std::uint64_t revision){if(auto self=weak.lock();self && self->media)self->media->seek(position,revision);};
         commands.select_source=[weak](std::uint64_t id){if(auto self=weak.lock();self && self->media)self->media->select_source(id);};
         commands.browse_sources=[weak](bool open){if(auto self=weak.lock();self && self->media)self->media->browse_sources(open);};
+        commands.open_source=[weak]{
+            if(auto self=weak.lock();self && self->shared){
+                const auto controller=self->shared->controller_pid;
+                if(controller && controller!=ASFW_ANY)AllowSetForegroundWindow(controller);
+                InterlockedExchange(&self->shared->open_source,1);
+                SetEvent(self->changed.get());
+            }
+        };
         commands.visualizer_request=[weak](bool enabled){if(auto self=weak.lock()){InterlockedExchange(&self->shared->visualizer_requested,enabled?1:0);SetEvent(self->changed.get());}};
         commands.audio_level=[weak]{if(auto self=weak.lock()){
             const auto age=GetTickCount()-static_cast<DWORD>(self->shared->audio_tick);

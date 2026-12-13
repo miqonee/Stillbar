@@ -2,9 +2,7 @@
 #include "audio_meter.hpp"
 #include "config.hpp"
 #include "desktop.hpp"
-#include "browser_target.hpp"
-#include <propkey.h>
-#include <appmodel.h>
+#include "source_window.hpp"
 #include <wincodec.h>
 #include <fstream>
 #include <tuple>
@@ -143,21 +141,9 @@ inline bool open_playing_window(const wchar_t* app,const wchar_t* title){
         }
         return false;
     }
-    struct Search{std::wstring file,id;HWND found;};
-    Search search{chrome_session(app)?L"chrome.exe":std::filesystem::path(app).filename().wstring(),app,nullptr};
-    EnumWindows([](HWND w,LPARAM arg)->BOOL{
-        auto& query=*reinterpret_cast<Search*>(arg);
-        if(!IsWindowVisible(w) || GetWindow(w,GW_OWNER))return TRUE;
-        if(_wcsicmp(process_name(w).c_str(),query.file.c_str())){
-            DWORD pid=0;GetWindowThreadProcessId(w,&pid);
-            auto process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return TRUE;
-            wchar_t id[256]{};UINT32 n=ARRAYSIZE(id);auto result=GetApplicationUserModelId(process,&n,id);CloseHandle(process);
-            if(result!=ERROR_SUCCESS || _wcsicmp(id,query.id.c_str()))return TRUE;
-        }
-        query.found=w;return FALSE;
-    },reinterpret_cast<LPARAM>(&search));
-    if(!search.found)return false;
-    if(IsIconic(search.found))ShowWindowAsync(search.found,SW_RESTORE);
-    return SetForegroundWindow(search.found)!=FALSE;
+    const auto target=find_source_window(app,title);
+    if(!target)return false;
+    if(IsIconic(target))ShowWindowAsync(target,SW_RESTORE);
+    return GetForegroundWindow()==target || SetForegroundWindow(target)!=FALSE;
 }
 }

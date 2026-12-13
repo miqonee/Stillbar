@@ -61,6 +61,7 @@ struct MediaCommands {
     std::function<void(std::int64_t,std::uint64_t)> seek;
     std::function<void(std::uint64_t)> select_source;
     std::function<void(bool)> browse_sources;
+    std::function<void()> open_source;
     std::function<void(bool)> visualizer_request;
     std::function<float()> audio_level;
 };
@@ -168,6 +169,7 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
     }
     static std::wstring source_name(const winrt::hstring& id) {
         if(const auto browser=browser_bridge(id))return std::wstring(browser->label)+L" · Stillbar Media";
+        if(cent_browser_session(id))return L"Cent Browser";
         if(chrome_session(id))return L"Google Chrome";
         try{const auto info=winrt::Windows::ApplicationModel::AppInfo::GetFromAppUserModelId(id);if(info)if(const auto display=info.DisplayInfo()){const auto name=display.DisplayName();if(!name.empty())return std::wstring(name);}}catch(...){}
         const auto file=std::filesystem::path(std::wstring(id)).filename().stem().wstring();

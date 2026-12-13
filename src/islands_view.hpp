@@ -271,12 +271,15 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const auto shifted=motion::panel_slots(settings_.inset,{app_left,app_width},tray_origin+tx,widget);
         const double player_x=after_apps?shifted.right.x:
             shifted.left.x+std::max(0.,shifted.left.width-player_width)*b.left/100.;
-        battery_space_=show && after_apps?motion::after_player(shifted.right,player_x+player_width):shifted.right;
-        notice_space_=show && !after_apps?motion::after_player(shifted.left,player_x+player_width):shifted.left;
-        if(!measured)battery_space_=notice_space_={};
         groups_[0].bounds={player_x,player_width};
         groups_[1].bounds={app_left,app_width};groups_[1].shift=dx;
         groups_[2].bounds={tray_origin+tx,tray_width};groups_[2].shift=tx;
+        const double player_end=show && after_apps?player_x+player_width:0.;
+        const auto clock=motion::clock_bounds(groups_[2].bounds,width);
+        battery_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,groups_[2].bounds.x-10);
+        clock_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,clock.x-(islands?3.:0.));
+        notice_space_=show && !after_apps?motion::after_player(shifted.left,player_x+player_width):shifted.left;
+        if(!measured)battery_space_=clock_space_=notice_space_={};
         if(islands){
             const auto left_gap=app_left-player_x-player_width,right_gap=tray_origin+tx-app_left-app_width;
             const double extend_left=b.merge && show && left_gap<22 && b.hide!=separate?left_gap+island_height*.5:0.;

@@ -169,6 +169,28 @@ static void occupied_taskbar(){
     }
     const auto batteries=after_player(aligned.right,aligned.right.x+player_width);
     assert(batteries.x>aligned.right.x+player_width && batteries.right()==aligned.right.right());
+    // Native taskbar at 150% scaling with a 425 px notification area.
+    const Bounds apps{700,300},tray{1419+1./3,283+1./3};
+    const auto clock=clock_bounds(tray,2560./1.5);
+    const auto folded=battery_slot(apps,{},0,clock.x);
+    const auto open=battery_slot(apps,{},0,tray.x-10);
+    assert(folded.right()==clock.x && folded.right()-open.right()>220);
+    assert(open.right()<=tray.x-10 && folded.x>=apps.right()+12);
+    const auto player_end=aligned.right.x+player_width;
+    assert(battery_slot({0,820},{},player_end,1250).x>=player_end+12);
+    assert(!battery_slot({0,820},{},player_end,player_end+8).width);
+    const auto blocked=battery_slot({0,820},{900,200},0,1230);
+    assert(blocked.x>=1112 && blocked.right()==1230);
+    BatteryDock dock;
+    assert(dock.update(true,0,1000) && dock.compact);
+    assert(dock.update(false,180,1010) && !dock.compact);
+    assert(!dock.update(true,180,1250) && !dock.compact);
+    assert(!dock.update(false,180,1290) && !dock.move_at);
+    assert(!dock.update(true,180,1350) && !dock.compact);
+    assert(!dock.update(true,180,1529) && !dock.compact);
+    assert(dock.update(true,180,1530) && dock.compact);
+    assert(!dock.update(true,180,1545) && dock.compact);
+    assert(dock.update(false,0,1550) && !dock.compact);
     const auto tight=panel_slots(8,{96,500},652,{});
     assert(tight.left.width>=mini_width && tight.left.width<controls_width && !tight.use_right(true));
     assert((PanelSlots{{4,50},{700,70}}.use_right(true)));
@@ -330,6 +352,18 @@ static void browser_playback(){
     assert(chrome_session(L"Chrome.Default") && chrome_session(L"C:\\Chrome\\CHROME.EXE"));
     assert(!chrome_session(L"ChromeHelper.exe") && !chrome_session(L"notchrome.exe"));
     assert(browser_bridge(L"Stillbar.Chrome.Media") && browser_bridge(L"Stillbar.BrowserHost.exe"));
+    const auto cent=L"CentBrowser.Profile1";
+    assert(cent_browser_session(cent) && !cent_browser_session(L"CentBrowserHelper.exe"));
+    using Match=SourceMatch;
+    assert(source_match(cent,L"CENTBROWSER.Profile1",L"",L"chrome.exe")==Match::window);
+    assert(source_match(cent,L"CentBrowser.Profile2",cent,L"chrome.exe")==Match::none);
+    assert(source_match(cent,L"",L"",L"chrome.exe")==Match::none);
+    assert(source_match(L"Chrome.Default",cent,L"",L"chrome.exe")==Match::none);
+    assert(source_match(cent,L"",cent,L"chrome.exe")==Match::process);
+    assert(source_match(L"C:\\Media\\Player.exe",L"",L"",L"PLAYER.EXE")==Match::executable);
+    assert(source_match(L"Chrome.Default",L"",L"",L"chrome.exe")==Match::executable);
+    assert(source_match(L"",L"",L"",L"")==Match::none);
+    assert(source_match(L"music.exe",L"",L"",L"other.exe")==Match::none);
     PlaybackHistory history;
     MediaTimeline t;
     using S=PlaybackState;using R=MediaHideReason;
