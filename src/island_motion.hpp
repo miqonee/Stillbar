@@ -1,5 +1,6 @@
 #pragma once
 #include "panel_layout.hpp"
+#include "tray_motion.hpp"
 #include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
@@ -109,10 +110,13 @@ struct Layer {
         }
         move.Begin();
     }
-    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0,bool clock=false){
-        if(!element)return;
+    void hit_test(bool value){
         if(!value && !hit && element.IsHitTestVisible())hit=hold(element,L"IsHitTestVisible",winrt::box_value(false));
         if(value && hit){hit.Stop();hit=nullptr;}
+    }
+    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0){
+        if(!element)return;
+        hit_test(value);
         const auto alpha=element.Opacity(),x=transform.TranslateX(),y=transform.TranslateY(),sx=transform.ScaleX(),sy=transform.ScaleY();
         if(move)move.Stop();move=xa::Storyboard{};
         transform.CenterX(pivot);transform.CenterY(height);
@@ -129,12 +133,12 @@ struct Layer {
             xa::Storyboard::SetTarget(frames,target);xa::Storyboard::SetTargetProperty(frames,property);
             move.Children().Append(frames);
         };
-        if(clock || std::abs(shift-x)>.01)add(transform,L"TranslateX",x,shift+(clock && !value?10.:0.));
+        if(std::abs(shift-x)>.01)add(transform,L"TranslateX",x,shift);
         else transform.TranslateX(shift);
         add(element,L"Opacity",stagger?0:alpha,value?opacity:0.);
-        add(transform,L"TranslateY",stagger?height*.6:y,value || clock || style==2?0.:style==1?3.:height);
-        add(transform,L"ScaleX",sx,value || clock || style!=1?1.:.34);
-        add(transform,L"ScaleY",sy,value || clock || style!=1?1.:.05);
+        add(transform,L"TranslateY",stagger?height*.6:y,value || style==2?0.:style==1?3.:height);
+        add(transform,L"ScaleX",sx,value || style!=1?1.:.34);
+        add(transform,L"ScaleY",sy,value || style!=1?1.:.05);
         move.Begin();
     }
     void clear()noexcept{
@@ -151,14 +155,17 @@ struct Group {
     Number style=0;
     double shift=0,applied_shift=0;
     void reset()noexcept{content.clear();background.clear();gate={};target.reset();folded=false;shift=applied_shift=0;}
-    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false){
+    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false,bool compact=false){
         if(visible==target && std::abs(shift-applied_shift)<.1 && folded==clock &&
            (visible || style==b.motion) && (!animated || (animate && b.duration)))return;
         const auto stagger=!target && b.intro && animate && b.duration?1+index*55:0;
         const auto ms=animate?b.duration:0;
         if(!content.element)return;
         const auto center=content.element.ActualWidth()/2;
-        content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger,clock || folded);
+        if(compact){
+            content.hit_test(visible);
+            content.transform.TranslateX(shift);
+        }else content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger);
         if(!target || !((visible || clock) && (*target || folded)) || shift!=applied_shift)
             background.show(visible || clock,b.motion,ms,bounds.mid()-shift,height,shift,stagger);
         target=visible;applied_shift=shift;folded=clock;animated=ms!=0;style=b.motion;

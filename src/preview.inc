@@ -2,25 +2,19 @@
     ULONGLONG demo_start=0,preview_next_minute=0;
     bool preview_hover=false;
     islands::Gate preview_gate{false};
-    islands::motion::Spring preview_reveal;
+    islands::motion::TrayTiming preview_reveal;
     static constexpr UINT preview_timer=7;
     void animate_preview(){
         demo_start=GetTickCount64();SetTimer(window,preview_timer,16,nullptr);
     }
     double preview_clock(const islands::Behavior& b,unsigned duration){
         const auto tick=GetTickCount64();
-        const auto now=islands::motion::Clock::now();
         const bool clock_only=islands::minimal_clock(b);
         const bool open=preview_gate.update(!clock_only || preview_hover || demo_start,!clock_only || demo_start,tick,b);
-        const double target=open?1.:0.;
-        const double period=duration/1000.;
-        if(!duration || !preview_reveal.initialized() || !clock_only)
-            preview_reveal.reset(target,target,0,period,now);
-        else if(preview_reveal.target()!=target)preview_reveal.retarget(target,period,now);
-        const auto reveal=std::clamp(preview_reveal.at(now).position,0.,1.);
-        if(preview_gate.waiting || (duration && reveal!=target))SetTimer(window,preview_timer,16,nullptr);
+        preview_reveal.update(open,clock_only?duration:0,tick);
+        if(preview_gate.waiting || preview_reveal.moving(tick))SetTimer(window,preview_timer,16,nullptr);
         else if(!demo_start)KillTimer(window,preview_timer);
-        return reveal;
+        return preview_reveal.progress(tick);
     }
     void draw_preview(const DRAWITEMSTRUCT& draw){
         using namespace islands::modern;
@@ -58,8 +52,10 @@
             fade=fade*fade*(3-2*fade);
             if(elapsed>2*interval+1050)demo_start=0;
         }
-        const auto reveal=preview_clock(b,animate?islands::motion::clock_period(b,current.animation_ms):0);
-        const auto tray_offset=compact_clock?std::lround(std::max(0L,block-clock_width)*(1-reveal)):0L;
+        const auto tray_extent=std::max(0L,block-clock_width);
+        const auto period=animate?islands::motion::clock_period(b,current.animation_ms):0;
+        const auto reveal=preview_clock(b,islands::motion::tray_duration(period,tray_extent*96./dpi));
+        const auto tray_offset=compact_clock?std::lround(tray_extent*(1-reveal)):0L;
         SYSTEMTIME time{};GetLocalTime(&time);
         preview_next_minute=GetTickCount64()+(60-time.wSecond)*1000-time.wMilliseconds;
         const auto badge=[&](int x,int y,int size,COLORREF color){
@@ -146,7 +142,7 @@
                     }
                     const auto icon_space=label.left-r.left;
                     const int icons=std::clamp<int>(icon_space/px(23),0,3);
-                    const int start=r.left+(icon_space-(icons-1)*px(22))/2+std::lround(px(10)*(1-reveal));
+                    const int start=r.left+(icon_space-(icons-1)*px(22))/2;
                     const auto clip=SaveDC(dc);
                     IntersectClipRect(dc,pill.left+px(2),pill.top,label.left,pill.bottom);
                     if(icons){
@@ -185,17 +181,19 @@
         }
         if(b.devices && fade<.35){
             const auto& levels=device_monitor.levels;
-            const auto end=preview_bounds[2].left+tray_offset-px(compact_clock && !floating?0:4);
-            const auto gap=end-preview_bounds[1].right-px(4);
+            const auto end=preview_bounds[2].left+tray_offset-std::lround(px(floating?3:0)*(1-reveal)+px(10)*reveal);
+            const auto gap=end-preview_bounds[1].right-px(12);
             const auto count=islands::peripherals::fit(levels,static_cast<double>(gap)*96/dpi);
             for(std::size_t i=0;i<count;++i){
-                const auto x=end-px(62)*static_cast<int>(count-i);
+                const auto x=end-px(62)*static_cast<int>(i+1);
                 RECT rect{x,height/2-px(13),x+px(59),height/2+px(13)};
-                if(floating)rounded(dc,rect,px(12),bar,bar);
+                const auto tint=floating?bar:blend(bar,ink,dark?10:7);
+                rounded(dc,rect,px(13),tint,tint);
+                SetTextColor(dc,ink);
                 auto icon_rect=rect;icon_rect.right=x+px(24);
                 SelectObject(dc,symbols);
                 DrawTextW(dc,islands::peripherals::glyph(levels[i].kind),-1,&icon_rect,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
-                SelectObject(dc,font);rect.left=icon_rect.right;
+                SelectObject(dc,font);rect.left=icon_rect.right-px(2);rect.right-=px(4);
                 const auto label=std::to_wstring(levels[i].percent)+L"%";
                 DrawTextW(dc,label.c_str(),-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
             }

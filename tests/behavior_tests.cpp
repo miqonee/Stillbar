@@ -181,16 +181,41 @@ static void occupied_taskbar(){
     assert(!battery_slot({0,820},{},player_end,player_end+8).width);
     const auto blocked=battery_slot({0,820},{900,200},0,1230);
     assert(blocked.x>=1112 && blocked.right()==1230);
-    BatteryDock dock;
-    assert(dock.update(true,0,1000) && dock.compact);
-    assert(dock.update(false,180,1010) && !dock.compact);
-    assert(!dock.update(true,180,1250) && !dock.compact);
-    assert(!dock.update(false,180,1290) && !dock.move_at);
-    assert(!dock.update(true,180,1350) && !dock.compact);
-    assert(!dock.update(true,180,1529) && !dock.compact);
-    assert(dock.update(true,180,1530) && dock.compact);
-    assert(!dock.update(true,180,1545) && dock.compact);
-    assert(dock.update(false,0,1550) && !dock.compact);
+    const auto cell=device_track(folded,open.right(),peripherals::badge_width);
+    assert(cell.limit>1 && cell.x+peripherals::badge_width==clock.x);
+    assert(std::abs(cell.x-cell.travel+peripherals::badge_width-open.right())<.001);
+    for(int frame=0;frame<=240;++frame){
+        const double p=frame/240.;
+        const double edge=std::lerp(clock.x,tray.x,p);
+        assert(cell.x-cell.travel*p+peripherals::badge_width<=edge+.01);
+        assert(cell.x-cell.travel*p>=apps.right()+12);
+    }
+    const auto clipped=device_track({880,220},960,124);
+    assert(clipped.limit>0 && clipped.limit<1);
+    assert(std::abs(clipped.x-clipped.travel*clipped.limit-880)<.001);
+    assert(device_track({800,62},862,62).limit>1);
+    assert(device_track({800,62},816,62).limit==0);
+    assert(tray_duration(0,280)==0 && tray_duration(180,0)==180 && tray_duration(180,450)==270);
+    const auto period=tray_duration(180,tray.width-clock.width);
+    TrayTiming motion;
+    assert(motion.update(false,period,1000) && !motion.moving(1000));
+    assert(motion.update(true,period,1010) && motion.progress(1010)==0);
+    for(unsigned t=1011;t<=1010+period;++t){
+        assert(motion.progress(t)>motion.progress(t-1) && motion.progress(t)<=1);
+        assert(!motion.update(true,period,t));
+    }
+    assert(motion.progress(1010+period)==1);
+    assert(motion.update(false,period,1400));
+    const auto halfway=motion.progress(1400+period/2);
+    assert(halfway>.49 && halfway<.51);
+    assert(motion.returning(clock,220,clock.x-80,1400+period/2));
+    assert(!motion.returning(clock,220,clock.x-150,1400+period/2));
+    assert(!motion.returning(clock,220,clock.x-10,1400+period));
+    assert(motion.update(true,period,1400+period/2) && motion.progress(1400+period/2)==halfway);
+    assert(motion.duration<period && motion.progress(1800)==1);
+    assert(motion.update(false,period,1810) && motion.moving(1830));
+    assert(motion.update(false,0,1830) && !motion.moving(1830) && motion.progress(1830)==0);
+    assert(motion.update(true,0,1840) && motion.progress(1840)==1);
     const auto tight=panel_slots(8,{96,500},652,{});
     assert(tight.left.width>=mini_width && tight.left.width<controls_width && !tight.use_right(true));
     assert((PanelSlots{{4,50},{700,70}}.use_right(true)));

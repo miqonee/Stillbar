@@ -158,6 +158,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
                 const auto visual=wux::Hosting::ElementCompositionPreview::GetElementVisual(element);
                 if(!visual)throw winrt::hresult_error(RO_E_CLOSED);
                 output<<L" visual="<<visual.Offset().x<<L","<<visual.Offset().y<<L" scale="<<visual.Scale().x<<L","<<visual.Scale().y<<L" visual_opacity="<<visual.Opacity();
+                if(const auto clip=visual.Clip())output<<L" clip="<<winrt::get_class_name(clip).c_str();
                 if(const auto implicit=islands::animation_object(visual).ImplicitAnimations())for(const auto& item:implicit)output<<L" implicit="<<item.Key().c_str();
             }catch(...){}
         }

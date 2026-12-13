@@ -64,23 +64,48 @@ inline Bounds after_player(Bounds slot,double right) {
 inline Bounds battery_slot(Bounds apps,Bounds widget,double player_right,double end) {
     return free_span(std::max(apps.right(),player_right)+12,end,widget);
 }
-// Leave the native icons their space until the tray finishes fading out.
-// On reveal, vacate the clock area before the first frame of the animation.
-struct BatteryDock {
-    bool compact=false;
-    std::uint64_t move_at=0;
-    bool update(bool folded,Number duration,std::uint64_t now){
-        if(!folded || !duration)move_at=0;
-        else if(!compact){
-            if(!move_at)move_at=now+duration;
-            if(now<move_at)return false;
-            move_at=0;
-        }
-        if(compact==folded)return false;
-        compact=folded;
+// A wide tray needs more travel time. Keep a zero period instantaneous.
+inline Number tray_duration(Number period,double distance){
+    return static_cast<Number>(std::lround(period*std::clamp(std::sqrt(std::max(0.,distance)/104.),1.,1.5)));
+}
+// The settings preview samples the same cubic curve that runs independently on
+// the compositor. On a reversal, shorten the remaining trip, including at 0 ms.
+struct TrayTiming {
+    bool initialized=false,open=false;
+    double from=0;
+    std::uint64_t started=0;
+    Number duration=0;
+    bool moving(std::uint64_t now)const{return duration && now-started<duration;}
+    double progress(std::uint64_t now)const{
+        if(!moving(now))return open?1.:0.;
+        const auto t=static_cast<double>(now-started)/duration;
+        return std::lerp(from,open?1.:0.,t*t*(3-2*t));
+    }
+    bool returning(Bounds clock,double extent,double x,std::uint64_t now)const{
+        if(open || !moving(now))return false;
+        return x>=clock.x-extent*progress(now)-3 && x<clock.right()+6;
+    }
+    bool update(bool show,Number period,std::uint64_t now){
+        if(initialized && open==show && (period || !duration))return false;
+        from=initialized?progress(now):static_cast<double>(show);
+        open=show;started=now;initialized=true;
+        const double distance=std::abs(static_cast<double>(open)-from);
+        duration=distance<.001?0:static_cast<Number>(std::lround(period*std::max(.3,std::sqrt(distance))));
         return true;
     }
 };
+struct DeviceTrack {
+    double x=0,travel=0,limit=0;
+    bool operator==(const DeviceTrack&)const=default;
+};
+// Leave all cells on the same side of the weather button for the entire
+// transition. Lower-priority cells fade before reaching the app hit region.
+inline DeviceTrack device_track(Bounds folded,double open_edge,double occupied){
+    const auto x=folded.right()-occupied;
+    const auto travel=std::max(0.,folded.right()-open_edge);
+    const auto room=folded.width-occupied;
+    return {x,travel,room>=travel?2.:room>0?room/travel:0.};
+}
 inline Bounds player_hitbox(Bounds player,bool native) {
     if(!native)return player;
     const auto left=std::max(0.,player.x-8);

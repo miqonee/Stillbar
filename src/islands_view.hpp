@@ -128,9 +128,14 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         clock_text_.Foreground(tray_ink);
         for(auto& item:batteries_){
             item.label.Foreground(tray_ink);item.level={};
-            auto tint=material_.color;
-            tint.A=settings_.mode==AppearanceMode::islands?static_cast<BYTE>(settings_.opacity*255):0;
-            paint_border(item.box,tint);round_border(item.box,std::min(13.,settings_.radius));
+            const bool floating=settings_.mode==AppearanceMode::islands;
+            auto tint=native_dark?Color{24,255,255,255}:Color{17,0,0,0};
+            if(floating){
+                tint=material_.color;
+                tint.A=static_cast<BYTE>(opacity_for(advanced?settings_.opacities[2]:settings_.opacity)*255);
+            }
+            paint_border(item.box,tint);
+            round_border(item.box,floating?std::min(13.,advanced?settings_.radii[2]:settings_.radius):13.);
         }
         if(header_)header_->foreground(foreground);
         for(const auto& button:{previous_,play_,next_})button.Foreground(foreground);
@@ -276,6 +281,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         groups_[2].bounds={tray_origin+tx,tray_width};groups_[2].shift=tx;
         const double player_end=show && after_apps?player_x+player_width:0.;
         const auto clock=motion::clock_bounds(groups_[2].bounds,width);
+        if(minimal_clock(b))place(clock_badge_,clock.x,(height-26)/2,clock.width,26);
         battery_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,groups_[2].bounds.x-10);
         clock_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,clock.x-(islands?3.:0.));
         notice_space_=show && !after_apps?motion::after_player(shifted.left,player_x+player_width):shifted.left;

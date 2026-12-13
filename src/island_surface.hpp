@@ -1,5 +1,6 @@
 #pragma once
 #include "spring.hpp"
+#include "tray_motion.hpp"
 #include "backdrop_blur.hpp"
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.h>
@@ -23,6 +24,7 @@ class IslandSurface {
     surface_xaml::Media::Brush blur_paint_{nullptr};
     Spring width_,anchor_motion_;
     bool moving_=false;
+    bool following_clock_=false;
     double anchor_=0,alignment_=0,frame_width_=-1,height_=-1,top_=-1,radius_=12;
     std::uint64_t changes_=0;
 
@@ -97,7 +99,20 @@ public:
         const auto timespan=std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(duration));
         size.Duration(timespan);offset.Duration(timespan);geometry_.StartAnimation(L"Size",size);geometry_.StartAnimation(L"Offset",offset);
     }
-    void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};moving_=false;}
+    void follow_clock(double frame_width,double anchor,double top,double width,double height,
+                      const surface_composition::CompositionPropertySet& state){
+        if(following_clock_ && std::abs(frame_width-frame_width_)<.1 && std::abs(height-height_)<.1 &&
+           std::abs(top-top_)<.1 && std::abs(width-width_.target())<.05 && std::abs(anchor-anchor_)<.05)return;
+        place(frame_width,anchor,1,top,width,height,0,false,Clock::now());
+        auto size=tray_expression(state,L"Vector2(span - motion.Extent * (1 - motion.Reveal), body)");
+        size.SetScalarParameter(L"span",static_cast<float>(width));
+        size.SetScalarParameter(L"body",static_cast<float>(height));
+        auto offset=tray_expression(state,L"Vector2(leftEdge + motion.Extent * (1 - motion.Reveal), 0)");
+        offset.SetScalarParameter(L"leftEdge",static_cast<float>(anchor-width));
+        geometry_.StartAnimation(L"Size",size);geometry_.StartAnimation(L"Offset",offset);
+        following_clock_=true;
+    }
+    void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};moving_=following_clock_=false;}
     void close() noexcept {
         stop();try{if(border_){border_.Background(nullptr);surface_xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(border_,nullptr);}if(visual_)visual_.Clip(nullptr);}catch(...){}
         border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;color_brush_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;

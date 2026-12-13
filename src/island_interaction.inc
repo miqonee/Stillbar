@@ -7,20 +7,22 @@
     ui::Canvas hints_;
     ui::Border notice_,clock_badge_;
     ui::TextBlock notice_text_,clock_text_;
-    motion::Hint clock_fade_,notice_fade_;
+    motion::Hint notice_fade_;
+    motion::TrayMotion tray_motion_;
     std::array<motion::Hint,3> indicator_fades_,glint_fades_;
     std::array<std::array<motion::Hint,3>,3> shadow_fades_;
     struct BatteryBadge {
         ui::Border box;
         ui::TextBlock icon,label;
         motion::Hint fade;
+        motion::DeviceMotion motion;
+        double height=0;
         peripherals::Level level;
     };
     std::array<BatteryBadge,peripherals::Levels{}.size()> batteries_;
     motion::PlayerWidth player_width_;
     motion::MiniHover mini_hover_;
     motion::Bounds battery_space_,clock_space_,notice_space_;
-    motion::BatteryDock battery_dock_;
     std::uint64_t next_clock_=0,restore_apps_at_=0,dismissed_layout_=0;
     xaml::Shapes::Ellipse ring_;
     xaml::DispatcherTimer pulse_{nullptr};
@@ -84,7 +86,8 @@
             row.HorizontalAlignment(xaml::HorizontalAlignment::Center);row.VerticalAlignment(xaml::VerticalAlignment::Center);
             item.icon.FontFamily(xaml::Media::FontFamily{L"Segoe Fluent Icons"});item.icon.FontSize(14);
             item.icon.VerticalAlignment(xaml::VerticalAlignment::Center);
-            item.label.FontSize(12);item.label.FontWeight({500});
+            item.label.FontSize(12.5);item.label.FontWeight({600});
+            item.label.VerticalAlignment(xaml::VerticalAlignment::Center);
             row.Children().Append(item.icon);row.Children().Append(item.label);
             item.box.Child(row);item.box.Name(L"Stillbar.DeviceBattery");visible(item.box,false);hints_.Children().Append(item.box);
         }
@@ -107,17 +110,20 @@
     }
     void reset_interaction()noexcept{
         clear_zoom();
+        if(tray_motion_.state() && tray_surface_)tray_surface_->reset();
+        tray_motion_.clear(clock_badge_);
+        for(auto& item:batteries_)item.motion.clear(item.box);
         for(auto& g:groups_)g.reset();
         try{
             for(unsigned i=0;i<3;++i){
                 indicator_fades_[i].clear(strips_[i]);glint_fades_[i].clear(highlights_[i]);
                 for(unsigned j=0;j<3;++j)shadow_fades_[i][j].clear(shadows_[i][j]);
             }
-            clock_fade_.clear(clock_badge_,true);notice_fade_.clear(notice_);visible(ring_,false);
+            visible(clock_badge_,false);notice_fade_.clear(notice_);visible(ring_,false);
             for(auto& item:batteries_)item.fade.clear(item.box);
             if(pulse_)pulse_.Stop();
         }catch(...){}
-        decorated_=false;mini_hover_={};battery_dock_={};next_clock_=restore_apps_at_=dismissed_layout_=0;player_width_={};
+        decorated_=false;mini_hover_={};next_clock_=restore_apps_at_=dismissed_layout_=0;player_width_={};
     }
     void close_interaction()noexcept{
         reset_interaction();
@@ -141,7 +147,11 @@
             groups_[2].content.attach(tray_);
             decorated_=true;
         }
-        if(compact && b.hide!=together)groups_[2].gate.visible=false;
+        if(compact){
+            visible(clock_badge_,true);
+            tray_motion_.attach(tray_,clock_badge_);
+            if(b.hide!=together)groups_[2].gate.visible=false;
+        }
         configure_pulse();
     }
     void configure_pulse(){
@@ -154,7 +164,7 @@
             if(!pulse_.IsEnabled())pulse_.Start();
         }else pulse_.Stop();
     }
-    void update_clock(motion::Bounds bounds,double height,std::uint64_t now) {
+    void update_clock(std::uint64_t now) {
         if(now>=next_clock_){
             SYSTEMTIME time{};GetLocalTime(&time);
             wchar_t text[16]{};
@@ -162,19 +172,16 @@
             if(clock_text_.Text()!=text)clock_text_.Text(text);
             next_clock_=now+(60-time.wSecond)*1000-time.wMilliseconds;
         }
-        place(clock_badge_,bounds.x,(height-26)/2,bounds.width,26);
     }
     void update_devices(bool show,double height,bool dark,std::uint64_t now) {
-        const auto& tray=groups_[2];
-        const auto duration=can_animate_ && tray.animated?motion::clock_period(settings_.behavior,settings_.animation_ms):0;
-        const bool moved=battery_dock_.update(tray.folded,duration,now);
-        const auto slot=battery_dock_.compact?clock_space_:battery_space_;
-        const auto right=slot.right();
+        const auto& state=tray_motion_.state();
+        const auto slot=state?clock_space_:battery_space_;
+        const auto open_edge=state?groups_[2].bounds.x-10:slot.right();
         const auto count=show?peripherals::fit(live_.batteries,slot.width):0;
         for(std::size_t i=0;i<batteries_.size();++i){
             auto& item=batteries_[i];
             const bool render=i<count;
-            if(moved && item.fade.shown && duration)item.fade.clear(item.box);
+            if(state)visible(item.box,render);
             if(render){
                 const auto level=live_.batteries[i];
                 if(level!=item.level){
@@ -185,8 +192,14 @@
                     else item.icon.Foreground(item.label.Foreground());
                 }
                 const double cell=peripherals::badge_width;
-                place(item.box,right-cell*static_cast<double>(count-i),(height-26)/2,cell-3,26);
+                const auto track=motion::device_track(slot,open_edge,cell*static_cast<double>(i+1));
+                if(!state || !item.motion.visual || track!=item.motion.track || height!=item.height){
+                    item.height=height;
+                    place(item.box,track.x,(height-26)/2,cell-3,26);
+                    if(state)item.motion.bind(item.box,state,track);
+                }
             }
+            if(state)continue;
             // Removing a cell to make room for native icons must take effect
             // before the next frame. Never cover a neighboring badge.
             item.fade.set(item.box,render,can_animate_ && render?
@@ -340,11 +353,12 @@
         const bool compact=minimal_clock(b);
         const auto time=motion::clock_bounds(groups_[2].bounds,width);
         const bool clock_hover=compact && inside && time.contains(x,6);
+        const bool returning=compact && inside && tray_motion_.returning(time,x,now);
         const bool shared_hover=inside && (edge_hover || clock_hover || groups_[1].gate.visible);
         const double top=std::min(settings_.inset,std::max(0.,(height-32)/2)),body=height-2*top;
         const Number rules[]{b.player,b.apps,b.tray};
         const bool conditions[]{latest_snapshot_.playing,!maximized,false};
-        const bool hold=protect || popup || flash || alert || force_until_>now;
+        const bool hold=protect || popup || flash || alert || force_until_>now || returning;
         const bool shared_want=hold || shared_hover || (dragging && groups_[1].gate.visible);
         if(group && !full)groups_[1].gate.update(shared_want,hold,now,b);
         for(unsigned i=0;i<3;++i){
@@ -353,7 +367,7 @@
             const bool present=i || player_present_;
             const bool hover=inside && bounds.contains(x,6);
             const bool time_only=i==2 && compact;
-            const bool local_hold=protect || (!i && (popup || flash || force_until_>now)) || (i==1 && alert);
+            const bool local_hold=protect || (time_only && returning) || (!i && (popup || flash || force_until_>now)) || (i==1 && alert);
             const bool over_indicator=edge_hover && std::abs(x-bounds.mid())<=b.length*.58;
             const bool wake=time_only?(clock_hover || (hover && (edge_hover || g.gate.visible))):
                 (over_indicator || (hover && (edge_hover || g.gate.visible)));
@@ -367,19 +381,18 @@
             if(started_)motion_style.intro=0;
             const bool clock=time_only && !shown && !full;
             if(time_only)motion_style.duration=motion::clock_period(b,settings_.animation_ms);
-            if(time_only && islands){
-                tray_surface_->place(width,width-settings_.inset,1,top,clock?time.width:bounds.width,body,
-                    motion_style.duration,can_animate_ && motion_style.duration!=0,motion::Clock::now());
+            if(time_only){
+                const auto period=can_animate_ && !full?motion_style.duration:0;
+                tray_motion_.update(shown,bounds.width-time.width,period,now);
+                if(islands)tray_surface_->follow_clock(width,width-settings_.inset,top,bounds.width,body,tray_motion_.state());
+                if(!full)update_clock(now);
+                visible(clock_badge_,!full);
             }
-            g.set(shown && !(i==1 && alert),motion_style,height,can_animate_ && (!time_only || g.target.has_value()),i,clock);
+            g.set(shown && !(i==1 && alert),motion_style,height,can_animate_ && (!time_only || g.target.has_value()),i,clock,time_only);
             if(islands)decorate(i,shown && present && !(i==1 && alert),x,hover,top,body);
             const bool indicator=auto_hide && present && !shown && !clock && !full && (!group || i==1);
             strip(i,indicator,group?edge_hover:edge_hover && hover,group?width/2:bounds.mid(),b.progress && (group || !i)?progress:0.,accent,dark);
             if(i==1)magnify(x,hover && shown && !alert,now);
-            if(time_only){
-                if(clock)update_clock(time,height,now);
-                clock_fade_.set(clock_badge_,clock,can_animate_ && !full?motion_style.duration*2/3:0,now,1,6);
-            }
         }
         started_=true;
         if(b.devices){
