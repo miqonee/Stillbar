@@ -1,6 +1,7 @@
 #pragma once
 #include "audio_meter.hpp"
 #include "protocol.hpp"
+#include "taskbar_startup.hpp"
 #include <xamlom.h>
 #include <sddl.h>
 #include <atomic>
@@ -89,17 +90,28 @@ class Session {
     void notify(){if(window_)PostMessageW(window_,status_message,0,0);}
     void listen(std::wstring module) noexcept {
         CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-        const auto attached=attach_provider(state_->explorer_pid,module);
+        const auto attached=attach_when_ready([&]{return attach_provider(state_->explorer_pid,module);},
+            [&](DWORD delay){
+                if(stop_sequence_ || !auto_enable_ || state_->worker_thread_id)return false;
+                const HANDLE events[]{explorer_.get(),quit_.get()};
+                while(delay){
+                    const DWORD slice=delay>100?100:delay;
+                    if(WaitForMultipleObjects(ARRAYSIZE(events),events,FALSE,slice)!=WAIT_TIMEOUT ||
+                       stop_sequence_ || !auto_enable_ || state_->worker_thread_id)return false;
+                    delay-=slice;
+                }
+                return true;
+            });
         if(FAILED(attached)){fail(attached,L"Подключение XAML diagnostics к Explorer: интерфейс или загрузка Core.dll недоступны.");notify();SetEvent(ready_.get());SetEvent(stopped_.get());CoUninitialize();return;}
         if(state_->worker_thread_id)provider_thread_.reset(OpenThread(SYNCHRONIZE,FALSE,static_cast<DWORD>(state_->worker_thread_id)));
         const auto deadline=GetTickCount64()+15000;
-        bool enabled=false;
+        bool enabled=false,timed_out=false;
         AudioMeter audio;bool notify_status=true;
         HANDLE events[]{quit_.get(),changed_.get(),explorer_.get()};
         for(;;){
             if(!provider_thread_ && state_->worker_thread_id)provider_thread_.reset(OpenThread(SYNCHRONIZE,FALSE,static_cast<DWORD>(state_->worker_thread_id)));
             const auto phase=static_cast<Phase>(state_->phase);
-            if(phase==Phase::verified && !enabled && auto_enable_ && !stop_sequence_){enabled=true;send(Command::enable);}
+            if(phase==Phase::verified && !enabled && !timed_out && auto_enable_ && !stop_sequence_){enabled=true;send(Command::enable);}
             if(phase==Phase::active || phase==Phase::disabled || phase==Phase::failed)SetEvent(ready_.get());
             if(notify_status)notify();
             if(stop_sequence_ && state_->cleanup_complete && state_->acknowledgement>=stop_sequence_){
@@ -108,8 +120,13 @@ class Session {
                 SetEvent(stopped_.get());break;
             }
             const auto now=GetTickCount64();
-            const bool starting=phase==Phase::waiting || phase==Phase::attached || phase==Phase::probing;
-            if(starting && now>=deadline){fail(HRESULT_FROM_WIN32(WAIT_TIMEOUT),L"Истекло время ожидания структуры панели или проверки XAML.");notify();break;}
+            const bool starting=!timed_out && (phase==Phase::waiting || phase==Phase::attached || phase==Phase::probing);
+            if(starting && now>=deadline){
+                // Continue listening so stop() can still receive the cleanup acknowledgement.
+                timed_out=true;
+                fail(HRESULT_FROM_WIN32(WAIT_TIMEOUT),L"Истекло время ожидания структуры панели или проверки XAML.");
+                SetEvent(ready_.get());notify();continue;
+            }
             const bool visualize=phase==Phase::active && state_->visualizer_requested && !stop_sequence_;
             if(visualize){float peak=0;const auto result=audio.sample(peak);InterlockedExchange(&state_->audio_level,static_cast<LONG>(peak*65535));InterlockedExchange(&state_->audio_tick,static_cast<LONG>(GetTickCount()));InterlockedExchange(&state_->audio_error,result);}
             else{audio.close();InterlockedExchange(&state_->audio_level,0);}

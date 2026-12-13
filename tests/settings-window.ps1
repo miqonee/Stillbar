@@ -27,6 +27,9 @@ public static class StillbarTestWindow {
         if (!IsWindowVisible(field) || Control(field,0x0146,0,IntPtr.Zero) != count)
             throw new Exception("Unexpected options for " + id);
     }
+    public static bool Checked(IntPtr checkbox) {
+        return Control(checkbox,0x00F0,0,IntPtr.Zero)==1;
+    }
     public static void ChooseBrowser(IntPtr page, int index) {
         var field = GetDlgItem(page, 97);
         if (Control(field,0x014E,index,IntPtr.Zero) != index) throw new Exception("Cannot change selected browser");

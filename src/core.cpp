@@ -122,9 +122,9 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
                 }
                 missing_part=tree.missing();
             }
-            if(std::chrono::steady_clock::now()-readiness_started>=std::chrono::seconds(3)){
+            if(std::chrono::steady_clock::now()-readiness_started>=std::chrono::seconds(8)){
                 discovery_finished=true;stop_readiness();inspect_tree();
-                const auto detail=L"Готовность панели: "+missing_part+L" недоступен после ожидания 3000 мс. Диагностика: native-tree.txt.";
+                const auto detail=L"Готовность панели: "+missing_part+L" недоступен после ожидания 8 с. Диагностика: native-tree.txt.";
                 report(islands::Phase::failed,HRESULT_FROM_WIN32(ERROR_NOT_FOUND),detail.c_str());SetEvent(root_found.get());
             }
         }catch(...){discovery_finished=true;stop_readiness();report(islands::Phase::failed,winrt::to_hresult(),L"Не удалось проверить готовность XAML-дерева панели.");SetEvent(root_found.get());}

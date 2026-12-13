@@ -66,6 +66,16 @@ struct MediaCommands {
     std::function<float()> audio_level;
 };
 
+// Media events may arrive on different threads. Only the first event posts
+// to the dispatcher. One refresh handles all changes accumulated until then.
+class MediaChanges {
+    std::atomic_uint pending_{0};
+public:
+    enum Change:unsigned { timeline_change=1,session_change=2,metadata_change=4 };
+    bool post(Change change)noexcept{return pending_.fetch_or(change)==0;}
+    unsigned take()noexcept{return pending_.exchange(0);}
+};
+
 class MediaService : public std::enable_shared_from_this<MediaService> {
     using Manager=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
     using Session=winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
@@ -77,7 +87,9 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         bool dirty=true;
         PlaybackHistory history;
     };
-    winrt::Windows::UI::Core::CoreDispatcher dispatcher_{nullptr};
+    // Event handlers can still hold a strong reference while close() revokes
+    // subscriptions. Do not clear the dispatcher underneath an in-flight post.
+    const winrt::Windows::UI::Core::CoreDispatcher dispatcher_;
     std::shared_ptr<AsyncTasks> tasks_;
     std::function<void(MediaSnapshot)> changed_;
     Manager manager_{nullptr};Session session_{nullptr};
@@ -94,9 +106,9 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
     MediaSnapshot snapshot_;
     std::vector<Source> sources_;
     std::uint64_t generation_=0,artwork_revision_=0,next_source_=0,selected_source_=0;
-    enum Change:unsigned { timeline_change=1,session_change=2,metadata_change=4 };
+    using enum MediaChanges::Change;
     std::atomic_bool closed_{false};
-    std::atomic_uint changes_{0};
+    MediaChanges changes_;
     bool browsing_=false,starting_=false;
     MediaVisibility visibility_;
     std::wstring preferred_;
@@ -176,7 +188,7 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         const auto separator=file.find_first_of(L"._!");return file.substr(0,separator);
     }
     void flush_changes() noexcept {
-        const auto flags=changes_.exchange(0);
+        const auto flags=changes_.take();
         if(closed_ || !flags)return;
         // Frequent position reports from a playing tab need no enumeration
         // of other sessions. A real state or source change always takes priority.
@@ -190,14 +202,14 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         }
         refresh((flags&metadata_change)!=0);
     }
-    void queue_refresh(Change change=session_change) noexcept {
-        if(closed_ || changes_.fetch_or(change))return;
+    void queue_refresh(MediaChanges::Change change=session_change) noexcept {
+        if(closed_ || !changes_.post(change))return;
         const auto weak=weak_from_this();
         try{
             dispatcher_.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low,[weak]{
                 if(auto self=weak.lock())self->flush_changes();
             });
-        }catch(...){changes_=0;}
+        }catch(...){changes_.take();}
     }
     void queue_source(std::uint64_t id) noexcept {
         if(closed_)return;const auto weak=weak_from_this();
@@ -206,14 +218,10 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
             self->queue_refresh(source->session==self->session_?metadata_change:session_change);
         }});}catch(...){}
     }
-    void queue_playback(std::uint64_t id) noexcept {
-        if(closed_)return;const auto weak=weak_from_this();
-        try{dispatcher_.RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Low,[weak,id]{if(auto self=weak.lock();self && !self->closed_)if(auto source=self->find_source(id)){
-            try{if(const auto state=playback_state(source->session.GetPlaybackInfo())){
-                source->history.observe(*state);
-            }}catch(...){}
-            self->queue_refresh();
-        }});}catch(...){}
+    static void unsubscribe(Source& source) noexcept {
+        try{if(source.metadata_token.value)source.session.MediaPropertiesChanged(source.metadata_token);}catch(...){}
+        try{if(source.playback_token.value)source.session.PlaybackInfoChanged(source.playback_token);}catch(...){}
+        try{if(source.loading)source.loading.Cancel();}catch(...){}
     }
     void sync_sources() {
         const auto current=manager_.GetSessions();
@@ -221,7 +229,7 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         for(auto item=sources_.begin();item!=sources_.end();){
             bool present=false;for(const auto& value:current)if(value==item->session){present=true;break;}
             if(present){++item;continue;}
-            try{item->session.MediaPropertiesChanged(item->metadata_token);item->session.PlaybackInfoChanged(item->playback_token);if(item->loading)item->loading.Cancel();}catch(...){}
+            unsubscribe(*item);
             item=sources_.erase(item);
         }
         for(const auto& value:current)try{
@@ -238,7 +246,9 @@ class MediaService : public std::enable_shared_from_this<MediaService> {
         for(auto& source:sources_)try{
             const auto id=source.info.id;const auto weak=weak_from_this();
             if(!source.metadata_token.value)source.metadata_token=source.session.MediaPropertiesChanged([weak,id](auto&&,auto&&){if(auto self=weak.lock())self->queue_source(id);});
-            if(!source.playback_token.value)source.playback_token=source.session.PlaybackInfoChanged([weak,id](auto&&,auto&&){if(auto self=weak.lock())self->queue_playback(id);});
+            // Coalesce playback bursts with the session refresh. It first drops
+            // stale sessions and then reads playback and history once per source.
+            if(!source.playback_token.value)source.playback_token=source.session.PlaybackInfoChanged([weak](auto&&,auto&&){if(auto self=weak.lock())self->queue_refresh();});
         }catch(...){retry(winrt::to_hresult());}
         if(selected_source_ && !find_source(selected_source_)){++snapshot_.manual_losses;selected_source_=0;}
     }
@@ -487,8 +497,8 @@ public:
         try{if(loss_timer_){loss_timer_.Stop();loss_timer_.Tick(loss_tick_);}}catch(...){}
         try{if(retry_timer_){retry_timer_.Stop();retry_timer_.Tick(retry_tick_);}}catch(...){}retry_timer_=nullptr;
         try{if(resync_timer_){resync_timer_.Stop();resync_timer_.Tick(resync_tick_);}}catch(...){}resync_timer_=nullptr;
-        for(const auto& source:sources_)try{source.session.MediaPropertiesChanged(source.metadata_token);source.session.PlaybackInfoChanged(source.playback_token);}catch(...){}
-        sources_.clear();loss_timer_=nullptr;metadata_operation_=nullptr;snapshot_=MediaSnapshot{};changed_={};tasks_->close();dispatcher_=nullptr;
+        for(auto& source:sources_)unsubscribe(source);
+        sources_.clear();loss_timer_=nullptr;metadata_operation_=nullptr;snapshot_=MediaSnapshot{};changed_={};tasks_->close();
     }
 };
 }

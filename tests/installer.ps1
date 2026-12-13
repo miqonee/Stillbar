@@ -93,11 +93,30 @@ if($CleanRunner){
     if(!$app -or !$app.MainWindowHandle){throw 'Stillbar did not relaunch'}
     . (Join-Path $PSScriptRoot 'settings-window.ps1')
     Assert-StillbarSettingsWindow $app.MainWindowHandle $ini -TestChrome
+    # This block only runs on a fresh hosted runner. Exercise the real settings control.
+    $run='HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
+    $expected='"'+$exe+'" --background'
+    [StillbarTestWindow]::Click([StillbarTestWindow]::GetDlgItem($app.MainWindowHandle,63))
+    $checkbox=[StillbarTestWindow]::GetDlgItem([StillbarTestWindow]::Page($app.MainWindowHandle),13)
+    if([StillbarTestWindow]::Checked($checkbox) -or $null -ne [Microsoft.Win32.Registry]::GetValue($run,'Stillbar',$null)){
+        throw 'Unexpected automatic startup registration on install'
+    }
+    foreach($on in $true,$false,$true){
+        [StillbarTestWindow]::Click($checkbox)
+        $registered=[Microsoft.Win32.Registry]::GetValue($run,'Stillbar',$null)
+        if([StillbarTestWindow]::Checked($checkbox) -ne $on -or ($on -and $registered -cne $expected) -or (!$on -and $null -ne $registered)){
+            throw "Wrong startup state after toggle ($on)"
+        }
+    }
+    Write-Output 'PASS: startup off by default, quoted installed path, opt-in, opt-out and re-enable'
     Start-Process -FilePath $exe -ArgumentList '--exit' -WindowStyle Hidden -Wait
     if(!$app.WaitForExit(10000)){throw 'Relaunched app did not exit'}
     Assert-StillbarFiles
     Write-Output 'PASS: waited for old process, restarted the installed app with playback disabled'
     $process=Start-Process -FilePath $uninstaller -ArgumentList "/S _?=$install" -WindowStyle Hidden -Wait -PassThru
+    if($null -ne [Microsoft.Win32.Registry]::GetValue($run,'Stillbar',$null)){
+        throw 'Uninstaller left its startup command behind'
+    }
     if($process.ExitCode -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstallKey) -or
        (Test-Path -LiteralPath $browserKey) -or (Test-Path -LiteralPath $chromeKey) -or (Get-FileHash -LiteralPath $ini).Hash -ne $iniHash -or
        !(Test-Path -LiteralPath $custom)){throw 'Uninstall test failed'}

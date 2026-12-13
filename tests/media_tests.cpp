@@ -3,10 +3,27 @@
 #include "media.hpp"
 #include <cassert>
 #include <iostream>
+#include <thread>
 
 using namespace islands;
 
+static void coalesce_updates(){
+    using enum MediaChanges::Change;
+    MediaChanges changes;
+    std::atomic_uint posts=0;
+    const auto burst=[&](MediaChanges::Change event){
+        for(int n=0;n<1000;++n)if(changes.post(event))++posts;
+    };
+    {
+        std::jthread playback(burst,session_change),timeline(burst,timeline_change),metadata(burst,metadata_change);
+    }
+    assert(posts==1 && changes.take()==(timeline_change|session_change|metadata_change));
+    assert(!changes.take() && changes.post(timeline_change) && changes.take()==timeline_change);
+    std::cout<<"PASS: 3000 concurrent media events, one refresh, no change type lost\n";
+}
+
 int main(){
+    coalesce_updates();
     MediaSnapshot baseline;
     baseline.visible=baseline.available=baseline.playing=baseline.playback_valid=true;
     baseline.title=L"Radio";baseline.artist=L"Artist";

@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "config.hpp"
+#include "autostart.hpp"
+#include "taskbar_startup.hpp"
 #include "session.hpp"
 #include "resource.h"
 #include "shortcut.hpp"
@@ -48,7 +50,8 @@ struct App {
     std::unique_ptr<islands::Session> session;
     std::array<Slider,16> sliders{};
     std::array<HWND,3> island_labels{};
-    bool wanted=false,background=false,dirty=false;
+    islands::TaskbarStartup startup;
+    bool background=false,dirty=false;
     HRESULT local_error=S_OK;
     islands::WindowsEnvironment environment=islands::windows_environment();
     std::wstring local_detail,last_report;
@@ -77,7 +80,8 @@ struct App {
         const auto phase=session?session->phase():islands::Phase::disabled;
         const auto error=FAILED(local_error)?local_error:session?session->result():S_OK;
         std::wstring label=L"Отключено — штатная панель Windows";
-        if(phase==islands::Phase::waiting || phase==islands::Phase::attached || phase==islands::Phase::probing)label=L"Проверка совместимости и обратимости…";
+        if(startup.waiting())label=L"Ожидание панели задач Windows…";
+        else if(phase==islands::Phase::waiting || phase==islands::Phase::attached || phase==islands::Phase::probing)label=L"Проверка совместимости и обратимости…";
         else if(phase==islands::Phase::active){
             if(settings.mode==islands::AppearanceMode::windows)label=L"Стандартная панель Windows без плеера";
             else if(active_profile)label=L"Профиль · "+std::wstring(islands::profile_names[active_profile]);
@@ -92,10 +96,15 @@ struct App {
         if(appearance_pending || size_pending)text=L"Настройки не сохранены. Проверьте доступ к папке Stillbar.";
         SetWindowTextW(status,text.c_str());
         const bool starting=phase==islands::Phase::waiting || phase==islands::Phase::attached || phase==islands::Phase::probing;
-        EnableWindow(enable,!starting && phase!=islands::Phase::active);EnableWindow(disable,!starting && session && phase==islands::Phase::active);
-        EnableWindow(preview,phase==islands::Phase::active && settings.mode!=islands::AppearanceMode::windows);ShowWindow(enable,phase==islands::Phase::active?SW_HIDE:SW_SHOW);ShowWindow(disable,phase==islands::Phase::active?SW_SHOW:SW_HIDE);
+        const bool can_disable=startup.waiting() || phase==islands::Phase::active;
+        EnableWindow(enable,!starting && !can_disable);EnableWindow(disable,can_disable);
+        EnableWindow(preview,phase==islands::Phase::active && settings.mode!=islands::AppearanceMode::windows);
+        ShowWindow(enable,can_disable?SW_HIDE:SW_SHOW);ShowWindow(disable,can_disable?SW_SHOW:SW_HIDE);
     }
     HRESULT enable_now() {
+        const auto phase=session?session->phase():islands::Phase::disabled;
+        if(startup.wanted() && phase!=islands::Phase::disabled && phase!=islands::Phase::failed)return S_OK;
+        startup.cancel();
         environment=islands::windows_environment();local_error=S_OK;local_detail.clear();
         if(!environment.supported()){local_error=FAILED(environment.result)?environment.result:HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);local_detail=L"Требуется Windows 11 x64; не удалось подтвердить платформу.";update_status();return local_error;}
         const auto module=(std::filesystem::path(islands::program_path()).parent_path()/L"Stillbar.Core.dll").wstring();
@@ -103,7 +112,35 @@ struct App {
         if(FAILED(local_error)){local_detail=local_error==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)?L"Версии EXE и Core.dll не совпадают. Распакуйте комплект целиком.":L"Проверка Core.dll: файл отсутствует или не содержит версию комплекта.";update_status();return local_error;}
         if(session && session->phase()==islands::Phase::failed)session.reset();
         if(!session)session=std::make_unique<islands::Session>();
-        const auto active=effective();local_error=session->start(window,active,module);local_detail=L"Создание канала управления Explorer.";wanted=SUCCEEDED(local_error);update_status();return local_error;
+        const auto active=effective();
+        local_error=session->start(window,active,module);
+        startup.started(local_error,GetTickCount64());
+        if(startup.waiting()){session.reset();local_error=S_OK;}
+        else local_detail=L"Создание канала управления Explorer.";
+        update_status();return local_error;
+    }
+    void taskbar_ready(ULONGLONG now,bool broadcast){
+        if(broadcast)tray(NIM_ADD);
+        if(!startup.wanted())return;
+        const auto pid=islands::taskbar_process();
+        switch(startup.observe(now,pid,session?session->explorer_pid():0)){
+        case islands::TaskbarStartup::Action::connect:
+            if(!broadcast)tray(NIM_ADD);
+            session.reset();
+            refresh_monitors();load_options();layout();
+            enable_now();
+            break;
+        case islands::TaskbarStartup::Action::timeout:
+            local_error=HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+            local_detail=L"Панель задач Windows пока недоступна. Жду уведомления от Проводника.";
+            update_status();break;
+        case islands::TaskbarStartup::Action::none:break;
+        }
+    }
+    void disable_now(){
+        startup.cancel();
+        if(session)session->disable();
+        update_status();
     }
     void save_pending(){
         if(!dirty && !appearance_pending)return;
@@ -166,13 +203,13 @@ struct App {
         if(selected>=20 && selected<20+static_cast<int>(ARRAYSIZE(islands::profile_names)))choose_profile(selected-20);
         switch(selected){
         case 1: ShowWindow(window,SW_RESTORE);SetForegroundWindow(window);break;
-        case 2: wanted=false;if(session)session->disable();break;
+        case 2: disable_now();break;
         case 3: exit();break;
         case 4: install_update();break;
         }
     }
     void exit() {
-        wanted=false;KillTimer(window,apply_timer);save_pending();restore_edge();
+        startup.cancel();KillTimer(window,apply_timer);save_pending();restore_edge();
         if(session){const auto result=session->stop();if(FAILED(result)){local_error=result;update_status();ShowWindow(window,SW_RESTORE);return;}session.reset();}
         DestroyWindow(window);
     }
@@ -199,9 +236,12 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     if(message==WM_NCCREATE){app=static_cast<App*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);app->window=window;SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(app));}
     if(!app)return DefWindowProcW(window,message,wparam,lparam);
     if(message==app->shell_message && message && wparam==HSHELL_FLASH){app->events.live.attention_until=GetTickCount64()+3500;return 0;}
-    if(message==app->taskbar_created && app->taskbar_created){app->tray(NIM_ADD);if(app->wanted){app->session.reset();app->enable_now();}return 0;}
+    if(message==app->taskbar_created && app->taskbar_created){app->taskbar_ready(GetTickCount64(),true);return 0;}
     switch(message){
     case WM_CREATE:app->create_controls();app->tray(NIM_ADD);app->start_desktop();return 0;
+    case WM_ACTIVATE:
+        if(LOWORD(wparam)!=WA_INACTIVE && app->page==3 && app->autostart)app->refresh_autostart();
+        break;
     case WM_DISPLAYCHANGE:app->display_deadline=GetTickCount64()+1000;return 0;
     case WM_DEVICECHANGE:app->device_monitor.invalidate();return TRUE;
     case WM_POWERBROADCAST:
@@ -223,6 +263,11 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     case islands::status_message:
         if(app->session){
             const auto phase=app->session->phase();
+            if(phase==islands::Phase::failed && app->startup.wanted() &&
+               app->session->result()==HRESULT_FROM_WIN32(ERROR_PROCESS_ABORTED)){
+                app->session.reset();
+                app->startup.wait(GetTickCount64());
+            }
             if(phase==islands::Phase::active){
                 const auto shared=app->session->shared();
                 if(shared && shared->open_source)app->desktop_tick();
@@ -270,7 +315,7 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         }
         switch(LOWORD(wparam)){
         case enable_id:app->enable_now();return 0;
-        case disable_id:app->wanted=false;if(app->session)app->session->disable();return 0;
+        case disable_id:app->disable_now();return 0;
         case advanced_id:app->settings.advanced=SendMessageW(app->advanced,BM_GETCHECK,0,0)==BST_CHECKED;app->layout();app->settings_changed();return 0;
         case mode_id:if(HIWORD(wparam)==CBN_SELCHANGE){
             const auto chosen=SendMessageW(app->mode,CB_GETCURSEL,0,0);
@@ -312,7 +357,18 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case 86:ShellExecuteW(window,L"open",L"https://github.com/miqonee/Stillbar/releases",nullptr,nullptr,SW_SHOWNORMAL);return 0;
         case 77:app->disable_browser();return 0;
         case preview_id:if(app->session)app->session->send(islands::Command::preview_media);return 0;
-        case autostart_id:{const bool checked=SendMessageW(app->autostart,BM_GETCHECK,0,0)==BST_CHECKED;const auto result=islands::set_autostart(checked);if(result!=ERROR_SUCCESS){app->local_error=HRESULT_FROM_WIN32(result);SendMessageW(app->autostart,BM_SETCHECK,islands::autostart_enabled()?BST_CHECKED:BST_UNCHECKED,0);app->update_status();}return 0;}
+        case autostart_id:{
+            const bool checked=SendMessageW(app->autostart,BM_GETCHECK,0,0)==BST_CHECKED;
+            const auto result=islands::autostart::set(checked,islands::program_path());
+            app->refresh_autostart();
+            if(result!=ERROR_SUCCESS){
+                const auto text=result==ERROR_FILENAME_EXCED_RANGE
+                    ?std::wstring(L"Путь для автозапуска слишком длинный. Перенесите Stillbar в папку с более коротким путём.")
+                    :L"Не удалось изменить автозапуск Stillbar. Код ошибки Windows "+std::to_wstring(result)+L".";
+                MessageBoxW(window,text.c_str(),L"Автозапуск Stillbar",MB_OK|MB_ICONWARNING);
+            }
+            return 0;
+        }
         case exit_id:app->exit();return 0;
         }
         break;
@@ -344,12 +400,7 @@ int command_line(const std::wstring& command) {
         const auto program=islands::program_path();
         const auto removed=islands::browser::remove_owned(std::filesystem::path(program).parent_path());
         if(removed!=ERROR_SUCCESS)return static_cast<int>(removed);
-        wchar_t run[32768]{};
-        DWORD bytes=sizeof(run);
-        if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"Stillbar",
-            RRF_RT_REG_SZ,nullptr,run,&bytes)==ERROR_SUCCESS && !_wcsicmp(run,(L"\""+program+L"\" --background").c_str()))
-            return static_cast<int>(islands::set_autostart(false));
-        return 0;
+        return static_cast<int>(islands::autostart::set(false,program));
     }
     islands::SharedState state;
     if(command==L"--sources"){
@@ -390,10 +441,14 @@ int command_line(const std::wstring& command) {
         return FAILED(islands::existing_command(command==L"--inspect"?islands::Command::inspect:islands::Command::apply,command==L"--apply"?&settings:nullptr))?2:0;
     }
     if(command!=L"--enable" && command!=L"--disable"){console_line(L"Stillbar.exe [--enable | --disable | --status]");return 1;}
+    if(const auto window=FindWindowW(window_class,nullptr)){
+        const bool enable=command==L"--enable";
+        if(!PostMessageW(window,WM_COMMAND,enable?enable_id:disable_id,0))return 2;
+        console_line(enable?L"enable requested":L"disable requested");return 0;
+    }
     const auto result=islands::existing_command(command==L"--enable"?islands::Command::enable:islands::Command::disable);
     if(SUCCEEDED(result)){console_line(command==L"--enable"?L"enable requested":L"disable requested");return 0;}
     if(command==L"--disable"){console_line(L"disabled");return 0;}
-    if(const auto window=FindWindowW(window_class,nullptr)){PostMessageW(window,WM_COMMAND,enable_id,0);console_line(L"enable requested");return 0;}
     auto launch=L"\""+islands::program_path()+L"\" --background";STARTUPINFOW start{sizeof(start)};PROCESS_INFORMATION process{};
     if(!CreateProcessW(nullptr,launch.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&start,&process))return 2;
     CloseHandle(process.hThread);CloseHandle(process.hProcess);console_line(L"starting");return 0;

@@ -69,15 +69,4 @@ inline bool save_settings(Settings value,const std::wstring& path=config_path(),
     for(int index=0;index<3;++index){const auto suffix=std::to_wstring(index);write((L"Radius"+suffix).c_str(),static_cast<int>(value.radii[index]));write((L"Opacity"+suffix).c_str(),opacity_percent(value.opacities[index]));}
     return ok;
 }
-inline bool autostart_enabled() {
-    DWORD bytes=0;return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",L"Stillbar",RRF_RT_REG_SZ,nullptr,nullptr,&bytes)==ERROR_SUCCESS;
-}
-inline LONG set_autostart(bool enabled) {
-    HKEY key=nullptr;const auto opened=RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr);
-    if(opened!=ERROR_SUCCESS)return opened;
-    LONG result=ERROR_SUCCESS;
-    if(enabled){const auto command=L"\""+program_path()+L"\" --background";result=RegSetValueExW(key,L"Stillbar",0,REG_SZ,reinterpret_cast<const BYTE*>(command.c_str()),static_cast<DWORD>((command.size()+1)*sizeof(wchar_t)));}
-    else {result=RegDeleteValueW(key,L"Stillbar");if(result==ERROR_FILE_NOT_FOUND)result=ERROR_SUCCESS;}
-    RegCloseKey(key);return result;
-}
 }

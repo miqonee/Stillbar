@@ -10,6 +10,7 @@
     HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr;
     std::array<HWND,8> monitor_controls{};
     std::vector<std::wstring> monitors;
+    std::vector<HWND> taskbar_windows;
     bool loading_options=false,edge_ok=false;
     int drag_index=-1;
     static constexpr int demo_id=490;
@@ -100,7 +101,8 @@
     }
     void refresh_monitors(){
         monitors.clear();SendMessageW(screen_picker,CB_RESETCONTENT,0,0);option_item(screen_picker,L"Основной");
-        for(const auto w:islands::taskbars()){
+        taskbar_windows=islands::taskbars();
+        for(const auto w:taskbar_windows){
             const auto mi=islands::monitor_info(w);if(monitors.size()==monitor_controls.size())break;
             const auto title=L"Экран "+std::to_wstring(monitors.size()+1)+L" · "+mi.szDevice;
             option_item(screen_picker,title.c_str());

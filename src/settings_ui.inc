@@ -99,7 +99,7 @@
         release_notes=control(L"BUTTON",L"Релизы на GitHub",BS_OWNERDRAW|WS_TABSTOP,86);
         update_hint=control(L"STATIC",L"Обновления из GitHub Releases",SS_LEFT,87);
         SendMessageW(compact,BM_SETCHECK,settings.compact_background?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(outline,BM_SETCHECK,settings.player_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(advanced,BM_SETCHECK,settings.advanced?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(apps_auto,BM_SETCHECK,settings.apps_autosize?BST_CHECKED:BST_UNCHECKED,0);
-        SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(autostart,BM_SETCHECK,islands::autostart_enabled()?BST_CHECKED:BST_UNCHECKED,0);
+        SendMessageW(popup_outline,BM_SETCHECK,settings.popup_outline?BST_CHECKED:BST_UNCHECKED,0);SendMessageW(visualizer,BM_SETCHECK,settings.popup_visualizer?BST_CHECKED:BST_UNCHECKED,0);
         create_options();
         for(auto child=GetWindow(body,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
             if(!islands::window_class_is(child,HOTKEY_CLASSW) && !islands::window_class_is(child,L"EDIT"))SetWindowSubclass(child,islands::modern::control_paint,1,reinterpret_cast<DWORD_PTR>(&palette));
@@ -119,6 +119,10 @@
         }
         if(batch)EndDeferWindowPos(batch);else for(const auto& item:placements){move(item.window,item.x,item.y,item.width,item.height);ShowWindow(item.window,SW_SHOW);}
         RedrawWindow(body,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
+    }
+    void refresh_autostart(){
+        const auto enabled=islands::autostart::enabled(islands::program_path());
+        SendMessageW(autostart,BM_SETCHECK,enabled?BST_CHECKED:BST_UNCHECKED,0);
     }
     void layout(bool resize=false){
         if(arranging)return;arranging=true;
@@ -194,6 +198,7 @@
             card(116,272);row(10,130);row(12,182);row(11,234);row(14,286);show(popup_outline,24,346,body_width-62,26);
             card(402,110);show(visualizer,24,416,body_width-62,28);show(visualizer_hint,24,453,body_width-62,46);extent=528;
         }else if(page==3){
+            refresh_autostart();
             const int w=body_width-60;
             card(0,216);show(about,24,16,w,36);show(about_hint,24,58,w,48);
             show(update_hint,24,110,w,48);show(update_action,24,163,224,36);
@@ -266,13 +271,13 @@
             SetWindowTextW(update_hint,L"Подготавливаю перезапуск Stillbar. Настройки сохранятся.");
             UpdateWindow(update_action);UpdateWindow(update_hint);
             const auto directory=std::filesystem::path(islands::program_path()).parent_path();
-            const bool resume=wanted && session && session->phase()!=islands::Phase::failed;
+            const bool resume=startup.wanted() && (startup.waiting() || (session && session->phase()!=islands::Phase::failed));
             if(!flush_settings()){
                 result->message=L"Настройки не сохранены. Проверьте доступ к папке Stillbar и повторите обновление.";
             }else if(session && FAILED(session->stop())){
                 result->message=L"Не удалось освободить панель задач. Закройте Stillbar и повторите попытку.";
             }else{
-                session.reset();wanted=false;restore_edge();
+                session.reset();startup.cancel();restore_edge();
                 if(islands::updates::launch(*result->available,result->installer,directory,resume)){
                     DestroyWindow(window);return;
                 }

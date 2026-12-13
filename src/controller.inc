@@ -107,9 +107,15 @@
             }
         }
         const auto now=GetTickCount64();
+        if(startup.due(now))taskbar_ready(now,false);
         if(display_deadline && now>=display_deadline){
+            const auto previous_windows=taskbar_windows;
+            const auto previous_devices=monitors;
             display_deadline=0;refresh_monitors();load_options();layout();
-            if(wanted && session && session->phase()==islands::Phase::active){
+            // Resolution changes can leave every taskbar intact. Its XAML
+            // layout already follows the new size without another attachment.
+            const bool changed=previous_windows!=taskbar_windows || previous_devices!=monitors;
+            if(changed && startup.wanted() && session && session->phase()==islands::Phase::active){
                 const auto result=session->stop();
                 if(SUCCEEDED(result)){session.reset();enable_now();}
             }
