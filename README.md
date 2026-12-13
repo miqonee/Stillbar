@@ -2,10 +2,9 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
-## Новое в 0.8.6
+## Новое в 0.8.7
 
-- У системного трея появился вариант **Скрывать при развёрнутом окне**. Под ним выберите, как показывать трей. Когда вы вернёте окну обычный размер, все значки трея снова появятся.
-
+- У системного трея появился вариант **Скрывать при развёрнутом окне**. В списке **Режим показа трея** выберите, как вызывать его при развёрнутом окне. Когда вы вернёте окну обычный размер, все значки трея снова появятся.
 - При сжатии островка его тень движется вместе с фоном и значками. Клик в месте скрытых приложений больше не раскрывает панель. После автоскрытия пустая область пропускает клики в окно под ней.
 - В разделе **Автоскрытие** выберите **По отдельности**. Плеер может выезжать слева, трей справа. В варианте **Часы справа · трей по нажатию** наведите курсор на правый край на высоте панели и нажмите на появившееся время.
 - В разделе **Эффекты** блик и увеличение значка регулируются по отдельности. Для каждого доступны **Минимум**, **Стандарт** и **Максимум**. Последний сохраняет силу эффекта из версии 0.8.5.
@@ -121,8 +120,8 @@ Use a fresh output directory for each package. The installer test uses a disposa
 Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.5 run
 
 ```powershell
-git tag v0.8.6
-git push origin v0.8.6
+git tag v0.8.7
+git push origin v0.8.7
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.
