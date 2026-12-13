@@ -115,7 +115,7 @@ struct Layer {
         if(!value && !hit && element.IsHitTestVisible())hit=hold(element,L"IsHitTestVisible",winrt::box_value(false));
         if(value && hit){hit.Stop();hit=nullptr;}
     }
-    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0){
+    void show(bool value,Number style,Number duration,double pivot,double height,double shift,Number stagger=0,double slide=0,bool fade=true){
         if(!element)return;
         hit_test(value);
         const auto alpha=element.Opacity(),x=transform.TranslateX(),y=transform.TranslateY(),sx=transform.ScaleX(),sy=transform.ScaleY();
@@ -134,12 +134,15 @@ struct Layer {
             xa::Storyboard::SetTarget(frames,target);xa::Storyboard::SetTargetProperty(frames,property);
             move.Children().Append(frames);
         };
-        if(std::abs(shift-x)>.01)add(transform,L"TranslateX",x,shift);
+        if(slide){
+            style=2;
+            add(transform,L"TranslateX",stagger?shift+slide:x,value?shift:shift+slide);
+        }else if(std::abs(shift-x)>.01)add(transform,L"TranslateX",x,shift);
         else transform.TranslateX(shift);
-        add(element,L"Opacity",stagger?0:alpha,value?opacity:0.);
-        add(transform,L"TranslateY",stagger?height*.6:y,value || style==2?0.:style==1?3.:height);
-        add(transform,L"ScaleX",sx,value || style!=1?1.:.34);
-        add(transform,L"ScaleY",sy,value || style!=1?1.:.05);
+        if(fade)add(element,L"Opacity",stagger?0:alpha,value?opacity:0.);
+        add(transform,L"TranslateY",stagger && !slide?height*.6:y,value || style==2?0.:style==1?compressed_drop:height);
+        add(transform,L"ScaleX",sx,value || style!=1?1.:compressed_x);
+        add(transform,L"ScaleY",sy,value || style!=1?1.:compressed_y);
         move.Begin();
     }
     void clear()noexcept{
@@ -148,28 +151,37 @@ struct Layer {
     }
 };
 struct Group {
-    Layer content,background;
+    Layer content,background,badges;
     Gate gate;
     Bounds bounds;
     std::optional<bool> target;
     bool folded=false,animated=false;
     Number style=0;
-    double shift=0,applied_shift=0;
-    void reset()noexcept{content.clear();background.clear();gate={};target.reset();folded=false;shift=applied_shift=0;}
-    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false,bool compact=false){
+    double shift=0,applied_shift=0,applied_slide=0;
+    std::uint64_t moving_until=0;
+    void reset()noexcept{
+        content.clear();background.clear();badges.clear();gate={};target.reset();folded=false;
+        shift=applied_shift=applied_slide=0;moving_until=0;
+    }
+    void set(bool visible,const Behavior& b,double height,bool animate,unsigned index,bool clock=false,bool compact=false,double slide=0){
         const auto stagger=b.intro && animate && b.duration && (visible || clock)?1+index*85:0;
         if(!stagger && visible==target && std::abs(shift-applied_shift)<.1 && folded==clock &&
+           (visible || clock || std::abs(slide-applied_slide)<.1) &&
            (visible || style==b.motion) && (!animated || (animate && b.duration)))return;
-        const auto ms=animate?b.duration:0;
+        const auto ms=animate && (target || !slide || visible || clock)?b.duration:0;
         if(!content.element)return;
         const auto center=content.element.ActualWidth()/2;
         if(compact){
+            if(slide)content.show(visible || clock,b.motion,ms,center,height,shift,stagger,slide,false);
+            else content.transform.TranslateX(shift);
             content.hit_test(visible);
-            content.transform.TranslateX(shift);
-        }else content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger);
-        if(stagger || !target || !((visible || clock) && (*target || folded)) || shift!=applied_shift)
-            background.show(visible || clock,b.motion,ms,bounds.mid()-shift,height,shift,stagger);
-        target=visible;applied_shift=shift;folded=clock;animated=ms!=0;style=b.motion;
+        }else content.show(visible,b.motion,ms,index?center:bounds.mid(),height,shift,stagger,slide);
+        if(stagger || !target || !((visible || clock) && (*target || folded)) || shift!=applied_shift){
+            background.show(visible || clock,b.motion,ms,bounds.mid()-shift,height,shift,stagger,slide);
+            if(badges.element)badges.show(visible || clock,b.motion,ms,bounds.mid(),height,0,stagger,slide);
+        }
+        moving_until=ms?GetTickCount64()+stagger+ms+32:0;
+        target=visible;applied_shift=shift;applied_slide=slide;folded=clock;animated=ms!=0;style=b.motion;
     }
 };
 }

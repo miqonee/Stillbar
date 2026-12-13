@@ -2,6 +2,14 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.6
+
+- При сжатии островка его тень движется вместе с фоном и значками. Клик в месте скрытых приложений больше не раскрывает панель. После автоскрытия пустая область пропускает клики в окно под ней.
+- В разделе **Автоскрытие** выберите **По отдельности**. Плеер может выезжать слева, трей справа. В варианте **Часы справа · трей по нажатию** наведите курсор на правый край на высоте панели и нажмите на появившееся время.
+- В разделе **Эффекты** блик и увеличение значка регулируются по отдельности. Для каждого доступны **Минимум**, **Стандарт** и **Максимум**. Последний сохраняет силу эффекта из версии 0.8.5.
+
+**Перед обновлением** дождитесь завершения операций с файлами. При замене работающей версии Проводник может перезапуститься. Если Windows отклонила подключение XAML, закройте Stillbar, перезапустите Проводник через диспетчер задач и снова запустите Stillbar.
+
 ## Новое в 0.8.5
 
 - В разделе **Эффекты** наведите курсор на значки в макете или нажмите на него, чтобы увидеть выбранные эффекты. Блик и тень следуют форме островка, увеличение выделяет значок под курсором. Соседние островки могут соединяться и при раздельном автоскрытии.
@@ -108,11 +116,11 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.3 run
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.5 run
 
 ```powershell
-git tag v0.8.5
-git push origin v0.8.5
+git tag v0.8.6
+git push origin v0.8.6
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.

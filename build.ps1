@@ -19,7 +19,7 @@ try {
     $taskbarFlags = @('/nologo','/std:c++20','/EHsc','/W4','/O2','/MT','/utf-8','/DUNICODE','/D_UNICODE','/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00',"/I$taskbarRoot\src")
     & rc.exe /nologo /DSTILLBAR_CORE "/I$taskbarRoot\assets" "/fo$taskbarBuild\core.res" "$taskbarRoot\src\app.rc"
     if ($LASTEXITCODE -ne 0) { throw 'Core resource compilation failed.' }
-    & cl.exe @taskbarFlags /WX /Z7 /LD "$taskbarRoot\src\core.cpp" "$taskbarBuild\core.res" "/Fe:$taskbarDist\Stillbar.Core.dll" /link /DEBUG:FULL /OPT:REF /OPT:ICF "/PDB:$taskbarDist\Stillbar.Core.pdb" "/MAP:$taskbarDist\Stillbar.Core.map" "/DEF:$taskbarRoot\src\core.def" ole32.lib oleaut32.lib runtimeobject.lib windowsapp.lib user32.lib advapi32.lib d2d1.lib dxguid.lib dwmapi.lib /DYNAMICBASE /NXCOMPAT
+    & cl.exe @taskbarFlags /WX /Z7 /LD "$taskbarRoot\src\core.cpp" "$taskbarBuild\core.res" "/Fe:$taskbarDist\Stillbar.Core.dll" /link /DEBUG:FULL /OPT:REF /OPT:ICF "/PDB:$taskbarDist\Stillbar.Core.pdb" "/MAP:$taskbarDist\Stillbar.Core.map" "/DEF:$taskbarRoot\src\core.def" ole32.lib oleaut32.lib runtimeobject.lib windowsapp.lib user32.lib gdi32.lib advapi32.lib d2d1.lib dxguid.lib dwmapi.lib /DYNAMICBASE /NXCOMPAT
     if ($LASTEXITCODE -ne 0) { throw 'Core compilation failed.' }
     & cl.exe @taskbarFlags "$taskbarRoot\src\probe.cpp" "/Fe:$taskbarDist\Stillbar.Probe.exe" /link user32.lib advapi32.lib ole32.lib /DYNAMICBASE /NXCOMPAT
     if ($LASTEXITCODE -ne 0) { throw 'Probe compilation failed.' }

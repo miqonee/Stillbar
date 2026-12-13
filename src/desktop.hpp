@@ -92,7 +92,7 @@ inline void select_hide(Settings& s,Number hide){
     b.clock=minimal_clock(b);
     b.profile=personal;b.hide=hide;
     if(visual_hide(hide))s.mode=AppearanceMode::islands;
-    if(hide==separate && b.clock)b.tray=contextual;
+    if(hide==separate && b.clock && b.tray!=side_clock)b.tray=contextual;
 }
 inline void select_clock(Settings& s,bool enabled){
     auto& b=s.behavior;
@@ -103,7 +103,7 @@ inline void select_clock(Settings& s,bool enabled){
         b.player=current.player;b.apps=current.apps;
         s.mode=AppearanceMode::islands;
     }
-    if(!enabled && b.tray==contextual)b.tray=pinned;
+    if(!enabled && (b.tray==contextual || b.tray==side_clock))b.tray=pinned;
     set_minimal_clock(b,enabled);
 }
 }

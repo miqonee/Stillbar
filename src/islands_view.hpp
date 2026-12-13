@@ -10,6 +10,7 @@
 #include "widget_composition.hpp"
 #include "badge_visibility.hpp"
 #include "island_motion.hpp"
+#include "taskbar_region.hpp"
 #include "island_ink.hpp"
 #include "desktop.hpp"
 #include <winrt/Windows.UI.Input.h>
@@ -44,6 +45,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
     xaml::FrameworkElement tray_{nullptr};
     xaml::FrameworkElement native_background_{nullptr},native_edge_{nullptr};
     ui::Canvas canvas_{nullptr};
+    ui::Canvas apps_layer_{nullptr},tray_layer_{nullptr};
     ui::Canvas player_canvas_{nullptr};
     ui::Canvas player_hit_area_{nullptr};
     ui::Border light_host_{nullptr};
@@ -247,6 +249,10 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         }
         const double inset=std::min(settings_.inset,std::max(0.,(height-32)/2));
         const double island_height=height-2*inset;
+        for(auto layer:{apps_layer_,tray_layer_,tray_badges_}){
+            set_double(layer,xaml::FrameworkElement::WidthProperty(),width);
+            set_double(layer,xaml::FrameworkElement::HeightProperty(),height);
+        }
         double first=width,last=0;
         motion::Bounds widget;
         std::vector<xaml::FrameworkElement> animated_elements;
@@ -297,11 +303,12 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         const double player_x=after_apps?shifted.right.x:
             shifted.left.x+std::max(0.,shifted.left.width-player_width)*b.left/100.;
         groups_[0].bounds={player_x,player_width};
+        widget_bounds_=widget;
         groups_[1].bounds={app_left,app_width};groups_[1].shift=dx;
         groups_[2].bounds={tray_origin+tx,tray_width};groups_[2].shift=tx;
         const double player_end=show && after_apps?player_x+player_width:0.;
         const auto clock=motion::clock_bounds(groups_[2].bounds,width);
-        if(minimal_clock(b))place(clock_badge_,clock.x,(height-26)/2,clock.width,26);
+        if(minimal_clock(b))place(clock_badge_,clock.x,0,clock.width,height);
         battery_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,groups_[2].bounds.x-10);
         clock_space_=motion::battery_slot(groups_[1].bounds,widget,player_end,clock.x-(islands?3.:0.));
         notice_space_=show && !after_apps?motion::after_player(shifted.left,player_x+player_width):shifted.left;
@@ -358,6 +365,7 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         set_double(ring_,ui::Canvas::LeftProperty(),player_x-hit.x+motion::art_center-17);
         set_double(ring_,ui::Canvas::TopProperty(),(hit_height-34)/2);
         if(settings_.mode==AppearanceMode::islands && media_surface_)media_surface_->place(player_width,0,0,0,player_width,island_height,settings_.animation_ms,animate,now);
+        layout_shadows(islands?b.shadow:0,width,player_width,inset,island_height);
         if(expanded_)expanded_->anchor_width(player_width);
         if(badge_)badge_->show(show,animate && measured && room>=target);
         if(islands && animate)tray_elements(tray_,animated_elements);
@@ -426,7 +434,11 @@ public:
         player_hit_area_.Visibility(xaml::Visibility::Collapsed);player_hit_area_.IsHitTestVisible(false);
         badge_=std::make_shared<BadgeVisibility>(player_hit_area_,media_border_);
         apps_border_.Name(L"Islands.Apps");tray_border_.Name(L"Islands.Tray");media_border_.Name(L"Islands.Player");
-        canvas_.Children().Append(apps_border_);canvas_.Children().Append(tray_border_);player_canvas_.Children().Append(player_hit_area_);panel_.Children().Append(canvas_);panel_.Children().Append(player_canvas_);
+        // Scale, translate and fade each surface and its shadow in one visual subtree.
+        apps_layer_=ui::Canvas{};tray_layer_=ui::Canvas{};
+        apps_layer_.Children().Append(apps_border_);tray_layer_.Children().Append(tray_border_);
+        canvas_.Children().Append(apps_layer_);canvas_.Children().Append(tray_layer_);
+        player_canvas_.Children().Append(player_hit_area_);panel_.Children().Append(canvas_);panel_.Children().Append(player_canvas_);
         element_motion_=std::make_shared<motion::ElementMotion>(root_);
         repeater_animation_=std::make_unique<motion::RepeaterAnimation>(repeater_);
         app_surface_=std::make_unique<motion::IslandSurface>(apps_border_);tray_surface_=std::make_unique<motion::IslandSurface>(tray_border_);
@@ -526,7 +538,7 @@ public:
         try{if(media_border_)media_border_.Child(nullptr);if(media_grid_)media_grid_.Children().Clear();if(canvas_)canvas_.Children().Clear();if(player_canvas_)player_canvas_.Children().Clear();}catch(...){}
         apps_border_=nullptr;tray_border_=nullptr;media_border_=nullptr;media_grid_=nullptr;
         play_glyph_=nullptr;play_fill_=nullptr;cover_source_=nullptr;latest_snapshot_=MediaSnapshot{};previous_=nullptr;play_=nullptr;next_=nullptr;summary_=nullptr;
-        player_hit_area_=nullptr;canvas_=nullptr;player_canvas_=nullptr;panel_=nullptr;root_=nullptr;frame_=nullptr;repeater_=nullptr;tray_=nullptr;native_background_=nullptr;native_edge_=nullptr;
+        player_hit_area_=nullptr;canvas_=nullptr;apps_layer_=nullptr;tray_layer_=nullptr;player_canvas_=nullptr;panel_=nullptr;root_=nullptr;frame_=nullptr;repeater_=nullptr;tray_=nullptr;native_background_=nullptr;native_edge_=nullptr;
         commands_={};tasks_->close();
     }
     double caption_gap()const {

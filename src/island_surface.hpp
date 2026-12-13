@@ -34,9 +34,11 @@ class IslandSurface {
         try{if(geometry_){geometry_.StopAnimation(L"Size");geometry_.StopAnimation(L"Offset");}}catch(...){}
     }
 public:
-    void decorate(const surface_xaml::Controls::Border& host,Number depth,bool light,double x,bool dark,Number duration){
+    void shade(const surface_xaml::Controls::Border& host,Number depth){
         effects_.shade(host,geometry_,depth);
-        effects_.highlight(layers_,outline_,light,x,dark,duration);
+    }
+    void highlight(bool light,double x,bool dark,Number duration,Number level=effect_standard){
+        effects_.highlight(layers_,outline_,light,x,dark,duration,level);
     }
     const IslandEffects& effects()const{return effects_;}
     explicit IslandSurface(surface_xaml::Controls::Border border):border_(border) {

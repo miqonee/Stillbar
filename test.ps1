@@ -44,7 +44,7 @@ try {
     & node --test "$PSScriptRoot\tests\browser_focus.test.cjs" "$PSScriptRoot\tests\browser_media.test.cjs"
     if($LASTEXITCODE){throw 'Browser media tests failed'}
     foreach($suite in @('behavior_tests','settings_tests','device_tests','media_tests','source_window_tests','autostart_tests')){
-        & cl.exe @flags "$PSScriptRoot\tests\$suite.cpp" "/Fe:$suite.exe" /link user32.lib advapi32.lib ole32.lib setupapi.lib hid.lib windowsapp.lib shell32.lib propsys.lib
+        & cl.exe @flags "$PSScriptRoot\tests\$suite.cpp" "/Fe:$suite.exe" /link user32.lib gdi32.lib advapi32.lib ole32.lib setupapi.lib hid.lib windowsapp.lib shell32.lib propsys.lib
         if($LASTEXITCODE){throw "$suite compilation failed"}
         $suiteArgs=@(if($suite -eq 'autostart_tests' -and !$SkipRegistry){'--registry'})
         & ".\$suite.exe" @suiteArgs

@@ -11,9 +11,17 @@ namespace islands {
 using Number = std::uint32_t;
 enum HideMode : Number { stationary, together, separate, edge };
 enum Profile : Number { personal, minimal, work, music, gaming, presentation };
-enum Policy : Number { pinned, automatic, contextual };
+enum Policy : Number { pinned, automatic, contextual, side, side_clock };
 enum DeviceFilter : Number { no_devices=0, audio_device=1, logitech_devices=2, all_devices=3 };
 enum WidgetEffect : Number { widget_off, widget_glow, widget_particles };
+enum EffectLevel : Number { effect_minimum, effect_standard, effect_maximum };
+inline constexpr float glint_strength(Number level){
+    return level==effect_minimum?.26f:level==effect_maximum?1.f:.56f;
+}
+inline constexpr double hover_scale(Number level,bool icon=true){
+    if(icon)return level==effect_minimum?1.08:level==effect_maximum?1.34:1.18;
+    return level==effect_minimum?1.05:level==effect_maximum?1.19:1.10;
+}
 enum Theme : Number { system_theme, glass, frosted, dark_glass, clear_glass, wallpaper, scheduled };
 inline bool theme_dark(Number theme,bool night,bool system_dark){
     return theme==dark_glass || (theme==scheduled?night:system_dark);
@@ -32,6 +40,7 @@ struct Behavior {
     Number profile=personal, alerts=0, saver=1, player_key=0, profile_key=0;
     Number left=0, center=50, right=0;
     Number clock=0, devices=no_devices, primary_only=0, widget_effect=widget_off, dock=0;
+    Number magnet_level=effect_standard, glint_level=effect_standard;
     bool operator==(const Behavior&) const = default;
 };
 // One set of limits for the editor, settings files and shared memory.
@@ -41,8 +50,8 @@ struct Field {
     Number high, low=0;
 };
 inline constexpr Field fields[]{
-    {L"Hide",&Behavior::hide,edge}, {L"Player",&Behavior::player,2}, {L"Apps",&Behavior::apps,2},
-    {L"Tray",&Behavior::tray,2}, {L"Delay",&Behavior::delay,4000}, {L"Reveal",&Behavior::reveal,600},
+    {L"Hide",&Behavior::hide,edge}, {L"Player",&Behavior::player,side}, {L"Apps",&Behavior::apps,contextual},
+    {L"Tray",&Behavior::tray,side_clock}, {L"Delay",&Behavior::delay,4000}, {L"Reveal",&Behavior::reveal,600},
     {L"Duration",&Behavior::duration,600}, {L"Motion",&Behavior::motion,2}, {L"Length",&Behavior::length,200,16},
     {L"Thickness",&Behavior::thickness,8}, {L"Alpha",&Behavior::alpha,100}, {L"Color",&Behavior::color,4},
     {L"Progress",&Behavior::progress,1}, {L"Theme",&Behavior::theme,scheduled}, {L"Shadow",&Behavior::shadow,100},
@@ -54,7 +63,8 @@ inline constexpr Field fields[]{
     {L"ProfileKey",&Behavior::profile_key,65535}, {L"Left",&Behavior::left,100}, {L"Center",&Behavior::center,100},
     {L"Right",&Behavior::right,100}, {L"MinimalClock",&Behavior::clock,1},
     {L"DeviceBattery",&Behavior::devices,all_devices}, {L"PrimaryOnly",&Behavior::primary_only,1},
-    {L"WidgetEffect",&Behavior::widget_effect,widget_particles}, {L"WindowsBehindIslands",&Behavior::dock,1}
+    {L"WidgetEffect",&Behavior::widget_effect,widget_particles}, {L"WindowsBehindIslands",&Behavior::dock,1},
+    {L"MagnetLevel",&Behavior::magnet_level,effect_maximum}, {L"GlintLevel",&Behavior::glint_level,effect_maximum}
 };
 inline void validate(Behavior& b) {
     for(const auto& f:fields) if(b.*f.member<f.low || b.*f.member>f.high)b.*f.member=Behavior{}.*f.member;
@@ -77,12 +87,16 @@ inline Behavior resolve(Behavior b, bool battery) {
 
 // The original 0.8.0 "leave clock" tray policy remains authoritative when
 // individual auto-hide is active. The independent setting also works on Windows' bar.
+inline bool edge_clock(const Behavior& b){return b.hide==separate && b.tray==side_clock;}
+inline bool slide_side(const Behavior& b,unsigned index){
+    return b.hide==separate && ((index==0 && b.player==side) || (index==2 && (b.tray==side || b.tray==side_clock)));
+}
 inline bool minimal_clock(const Behavior& b) {
-    return b.hide==separate?b.tray==contextual:b.clock!=0;
+    return b.hide==separate?(b.tray==contextual || edge_clock(b)):b.clock!=0;
 }
 inline void set_minimal_clock(Behavior& b,bool enabled) {
     b.clock=enabled;
-    if(b.hide==separate)b.tray=enabled?contextual:pinned;
+    if(b.hide==separate && !(enabled && edge_clock(b)))b.tray=enabled?contextual:pinned;
 }
 inline bool visual_hide(Number hide){return hide==together || hide==separate;}
 
@@ -100,6 +114,12 @@ struct Gate {
 inline bool wants_open(Number rule, bool hover, bool interaction, bool condition) {
     return interaction || hover || rule==pinned || (rule==contextual && condition);
 }
+// A mouse press, capture or menu can keep an island open. Only a real
+// keyboard focus inside it may bypass the bottom edge while it is hidden.
+struct IslandInteraction {
+    bool pressed=false,menu=false,keyboard=false;
+    bool hold(bool open)const{return keyboard || (open && (pressed || menu));}
+};
 // Mouse capture, taskbar activation and XAML popup windows are shared by
 // the player and the tray. Only an interaction with the tray may wake it.
 struct TrayInteraction {

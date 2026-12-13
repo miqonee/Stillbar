@@ -12,6 +12,8 @@ struct Bounds {
 
 inline constexpr double time_width=64,mini_width=time_width,cover_width=42,controls_width=126,player_width=272;
 inline constexpr double art_center=20,play_width=26,mini_toggle_x=mini_width-play_width-2;
+inline constexpr double compressed_x=.34,compressed_y=.05;
+inline constexpr int compressed_drop=3;
 inline Number clock_period(const Behavior& b,Number animation_ms){
     return animation_ms && visual_hide(b.hide)?b.duration:animation_ms;
 }
@@ -32,6 +34,7 @@ inline bool needs_groups(const Behavior& b){
 // do that when the set of affected groups changes, never on every slider tick.
 inline bool interaction_changed(const Behavior& before,const Behavior& after){
     return needs_groups(before)!=needs_groups(after) || before.hide!=after.hide ||
+           slide_side(before,0)!=slide_side(after,0) || slide_side(before,2)!=slide_side(after,2) ||
            minimal_clock(before)!=minimal_clock(after) || before.mini!=after.mini ||
            before.devices!=after.devices || before.alerts!=after.alerts || before.wheel!=after.wheel;
 }
@@ -39,6 +42,26 @@ inline Bounds clock_bounds(Bounds tray,double screen) {
     const double width=std::min({time_width,tray.width,screen});
     return {std::clamp(tray.right()-width,0.,screen-width),width};
 }
+// The edge wakes a hidden island. Once visible, keep the path from the edge
+// to its controls usable even when the island was dragged towards the centre.
+inline bool side_hover(unsigned index,double x,double width,Bounds slot,bool visible){
+    if(x<0 || x>=width)return false;
+    if(index==0)return x<6 || (visible && x<slot.right()+5);
+    return x>=width-6 || (visible && x>=slot.x-5);
+}
+struct ClockPeek {
+    Gate gate{false};
+    bool expanded=false;
+    bool update(bool hover,bool keep,bool focused,bool full,std::uint64_t now,const Behavior& b){
+        const bool forced=focused || (gate.visible && keep);
+        if(full)gate={false};
+        else gate.update(hover || forced,forced,now,b);
+        if(!gate.visible)expanded=false;
+        else if(focused)expanded=true;
+        return expanded;
+    }
+    void tap(){if(gate.visible)expanded=true;}
+};
 inline Bounds notice_bounds(double screen,Bounds apps,Bounds free,bool over_apps){
     if(!over_apps && free.width<156)return {};
     const auto w=std::min(screen-24,std::clamp(over_apps?apps.width:free.width,156.,360.));

@@ -82,6 +82,27 @@ static void visibility(){
     std::array<Gate,3> separate_gates;
     separate_gates[1].update(false,true,20,b);
     assert(separate_gates[0].visible && !separate_gates[1].visible && separate_gates[2].visible);
+    // Clicking the previous icon location must not bypass the reveal delay.
+    for(auto policy:{automatic,contextual}){
+        auto apps=separate_gates[1];
+        b.reveal=50;
+        IslandInteraction pointer{true,true,false};
+        const auto step=[&](bool edge_hover,std::uint64_t now){
+            const auto hold=pointer.hold(apps.visible);
+            return apps.update(wants_open(policy,edge_hover,hold,false),hold,now,b);
+        };
+        assert(!step(false,100) && !step(false,500));
+        pointer.pressed=false;
+        assert(!step(false,600));
+        pointer.menu=false;
+        assert(!step(true,700) && !step(true,749) && step(true,750));
+        pointer.pressed=true;
+        assert(step(false,900));
+        pointer.pressed=false;
+        assert(!step(false,950));
+        pointer.keyboard=true;
+        assert(step(false,960));
+    }
     // A mouse press may capture the taskbar before the player popup opens.
     TrayInteraction input;
     input.menu=true;
@@ -109,6 +130,9 @@ static void scenarios(){
     b.hide=edge;
     for(Number i=0;i<=presentation;++i){b.profile=i;assert(resolve(b,false).hide==edge);}
     assert(!resolve(b,true).magnet && resolve(b,false).magnet);
+    b.glint=1;b.magnet_level=effect_minimum;b.glint_level=effect_maximum;
+    const auto saver=resolve(b,true);
+    assert(!saver.magnet && !saver.glint && saver.magnet_level==effect_minimum && saver.glint_level==effect_maximum);
     assert(rule_for(L"code.exe=2;game.exe=4",L"CODE.EXE",minimal)==work);
     assert(rule_for(L"code.exe=2;game.exe=4",L"game.exe",minimal)==gaming);
     assert(rule_for(L"code.exe=8;bad;game.exe=4",L"code.exe",minimal)==minimal);
@@ -137,16 +161,41 @@ static void compact_layout(){
     assert(bridge(true,true,12,40)==32 && bridge(true,true,22,40)==0);
     assert(!bridge(true,false,12,40) && !bridge(false,true,12,40) && !bridge(true,true,-1,40));
     assert(!shadow_strength(0) && shadow_strength(15)>.3 && shadow_strength(15)<shadow_strength(100));
+    assert(glint_strength(effect_minimum)>0 && glint_strength(effect_minimum)<glint_strength(effect_standard));
+    assert(glint_strength(effect_standard)<glint_strength(effect_maximum) && glint_strength(effect_maximum)==1.f);
+    for(bool icon:{false,true}){
+        assert(hover_scale(effect_minimum,icon)>1 && hover_scale(effect_minimum,icon)<hover_scale(effect_standard,icon));
+        assert(hover_scale(effect_standard,icon)<hover_scale(effect_maximum,icon));
+        assert(hover_scale(effect_maximum,icon)==(icon?1.34:1.19));
+    }
     assert(clock_period(plain,140)==140 && clock_period(plain,0)==0);
     auto group=plain;group.hide=together;group.duration=345;
     assert(clock_period(group,140)==345 && clock_period(group,0)==0);
     assert(interaction_changed(plain,group));
     auto style=group;style.duration=123;style.left=25;style.shadow=55;style.glint=1;
+    style.glint_level=effect_maximum;style.magnet_level=effect_minimum;
     assert(!interaction_changed(group,style));
     style.clock=1;assert(interaction_changed(group,style));
     const auto tray=clock_bounds({950,246},1200);
     assert(tray.width==64 && tray.right()==1196 && tray.contains(1199,6) && !tray.contains(1000));
     assert(clock_bounds({990,90},1024).right()==1024);
+    Behavior edges;edges.hide=separate;edges.player=side;edges.tray=side_clock;
+    edges.reveal=50;edges.delay=280;
+    assert(minimal_clock(edges) && edge_clock(edges) && slide_side(edges,0) && slide_side(edges,2) && !slide_side(edges,1));
+    assert(!side_hover(0,44,1200,{4,64},false) && side_hover(0,2,1200,{4,64},false));
+    assert(!side_hover(2,1150,1200,tray,false) && side_hover(2,1199,1200,tray,false));
+    assert(side_hover(2,1150,1200,tray,true) && !side_hover(2,1200,1200,tray,true));
+    ClockPeek peek;peek.tap();assert(!peek.expanded);
+    assert(!peek.update(true,false,false,false,10,edges) && !peek.gate.visible);
+    assert(!peek.update(true,false,false,false,60,edges) && peek.gate.visible);
+    assert(!peek.update(true,false,false,false,900,edges));
+    peek.tap();assert(peek.update(true,false,false,false,950,edges));
+    assert(peek.update(false,false,false,false,1000,edges) && peek.update(false,false,false,false,1279,edges));
+    assert(!peek.update(false,false,false,false,1280,edges) && !peek.gate.visible);
+    assert(peek.update(false,false,true,false,1300,edges));
+    assert(!peek.update(false,false,false,true,1400,edges) && !peek.gate.visible);
+    auto plain_tray=edges;plain_tray.tray=side;
+    assert(!minimal_clock(plain_tray) && interaction_changed(edges,plain_tray));
     // A layout change needs no free slot to the left of the apps.
     const Bounds apps{566,548},free{76,470};
     assert(notice_bounds(1706,apps,{},true).mid()==apps.mid());

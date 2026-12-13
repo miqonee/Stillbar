@@ -12,7 +12,10 @@ inline int opacity_percent(double value) { return static_cast<int>(std::lround(v
 inline Settings load_settings(const std::wstring& path=config_path(),bool theme_only=false) {
     Settings value;
     for(const auto& f:fields){
-        const auto n=GetPrivateProfileIntW(L"Behavior",f.key,value.behavior.*f.member,path.c_str());
+        // Enabled effects from 0.8.5 used today's maximum. New effects start at Standard.
+        const bool legacy=(f.member==&Behavior::magnet_level && value.behavior.magnet==1) ||
+                          (f.member==&Behavior::glint_level && value.behavior.glint==1);
+        const auto n=GetPrivateProfileIntW(L"Behavior",f.key,legacy?effect_maximum:value.behavior.*f.member,path.c_str());
         value.behavior.*f.member=n;
     }
     if(!theme_only){
@@ -44,7 +47,9 @@ inline bool save_settings(Settings value,const std::wstring& path=config_path(),
     value=normalize(value);bool ok=true;
     for(const auto& f:fields){
         const auto m=f.member;
-        if(theme_only && !(m==&Behavior::theme || m==&Behavior::shadow || m==&Behavior::glint || m==&Behavior::tint || m==&Behavior::widget_effect || m==&Behavior::color || m==&Behavior::spectrum))continue;
+        if(theme_only && !(m==&Behavior::theme || m==&Behavior::shadow || m==&Behavior::glint ||
+           m==&Behavior::glint_level || m==&Behavior::magnet || m==&Behavior::magnet_level ||
+           m==&Behavior::tint || m==&Behavior::widget_effect || m==&Behavior::color || m==&Behavior::spectrum))continue;
         const auto data=std::to_wstring(value.behavior.*m);
         ok=WritePrivateProfileStringW(L"Behavior",f.key,data.c_str(),path.c_str()) && ok;
     }

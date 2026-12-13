@@ -175,7 +175,11 @@
         auto imported=islands::load_settings(file,true);
         auto options=settings.behavior;
         const auto& look=imported.behavior;
-        options.theme=look.theme;options.shadow=look.shadow;options.glint=look.glint;options.tint=look.tint;options.color=look.color;options.spectrum=look.spectrum;
+        options.theme=look.theme;options.shadow=look.shadow;options.glint=look.glint;options.glint_level=look.glint_level;
+        if(GetPrivateProfileIntW(L"Behavior",L"Magnet",2,file)<=1){
+            options.magnet=look.magnet;options.magnet_level=look.magnet_level;
+        }
+        options.tint=look.tint;options.color=look.color;options.spectrum=look.spectrum;
         options.widget_effect=look.widget_effect;
         imported.behavior=options;imported.mode=settings.mode;
         wcscpy_s(imported.rules,settings.rules);wcscpy_s(imported.player_device,settings.player_device);wcscpy_s(imported.preferred,settings.preferred);

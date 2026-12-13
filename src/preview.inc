@@ -2,7 +2,7 @@
     ULONGLONG demo_start=0,effects_start=0,preview_next_minute=0;
     Option preview_option=nullptr;
     POINT preview_pointer{-1,-1};
-    bool preview_hover=false;
+    bool preview_hover=false,preview_tapped=false;
     islands::Gate preview_gate{false};
     islands::motion::TrayTiming preview_reveal;
     static constexpr UINT preview_timer=7;
@@ -15,7 +15,8 @@
     double preview_clock(const islands::Behavior& b,unsigned duration){
         const auto tick=GetTickCount64();
         const bool clock_only=islands::minimal_clock(b);
-        const bool open=preview_gate.update(!clock_only || preview_hover || demo_start,!clock_only || demo_start,tick,b);
+        const bool requested=islands::edge_clock(b)?preview_tapped:preview_hover || demo_start;
+        const bool open=preview_gate.update(!clock_only || requested,!clock_only || demo_start || preview_tapped,tick,b);
         preview_reveal.update(open,clock_only?duration:0,tick);
         if(preview_gate.waiting || preview_reveal.moving(tick))SetTimer(window,preview_timer,16,nullptr);
         else if(!demo_start && !effects_start)KillTimer(window,preview_timer);
@@ -48,7 +49,7 @@
             rounded(dc,{x-size,y-size,x+size,y+size},size,color,color);
         }
     }
-    void preview_glint(HDC dc,RECT pill,int radius,int x,COLORREF color,bool dark){
+    void preview_glint(HDC dc,RECT pill,int radius,int x,COLORREF color,bool dark,islands::Number level){
         using namespace islands::modern;
         const auto saved=SaveDC(dc);
         const auto clip=CreateRoundRectRgn(pill.left,pill.top,pill.right,pill.bottom,2*radius,2*radius);
@@ -57,7 +58,8 @@
             const auto gleam=dark?RGB(202,225,255):RGB(68,129,219);
             const auto band=[&](int width,int height,int alpha){
                 for(int j=16;j>0;--j){
-                    const auto brush=CreateSolidBrush(blend(color,gleam,alpha*(17-j)/16));
+                    const auto strength=std::lround(alpha*(17-j)*islands::glint_strength(level)/16.);
+                    const auto brush=CreateSolidBrush(blend(color,gleam,strength));
                     const auto prior=SelectObject(dc,brush);
                     const int w=px(width)*j/16,h=std::max(1,px(height)*j/16);
                     Ellipse(dc,x-w,pill.top-h,x+w,pill.top+h);SelectObject(dc,prior);DeleteObject(brush);
@@ -135,9 +137,10 @@
         for(unsigned i=0;i<3;++i){
             auto& r=preview_bounds[i];r={positions[i],height/2-px(19),positions[i]+block,height/2+px(19)};
             if(!i && current.mode==islands::AppearanceMode::windows)continue;
+            const bool sliding=islands::slide_side(b,i);
             const bool folded=i==2 && compact_clock;
             const islands::Number rule[]{b.player,b.apps,b.tray};
-            const bool hide=!folded && b.hide!=islands::stationary && (b.hide!=islands::separate || rule[i]!=islands::pinned);
+            const bool hide=sliding || (!folded && b.hide!=islands::stationary && (b.hide!=islands::separate || rule[i]!=islands::pinned));
             double hidden=hide && page!=6?(b.hide==islands::together && compact_clock?1-reveal:fade):0.;
             if(moving && b.intro && demo_effect(&B::intro)){
                 const auto k=std::clamp(1.-(double(age)-i*85.)/std::max(1u,b.duration),0.,1.);
@@ -163,8 +166,17 @@
                 const auto right_gap=right+tray_offset-pill.right;
                 if(right_gap>=0 && right_gap<px(22))pill.right+=right_gap+px(15);
             }
-            if(b.motion==1)InflateRect(&pill,-static_cast<int>((pill.right-pill.left)*hidden*.36),-static_cast<int>(px(17)*hidden));
-            if(b.motion!=2)OffsetRect(&pill,0,static_cast<int>(px(29)*hidden));
+            // Match the live layer. Its shadow and content share a bottom-centred pivot.
+            const auto compression=!sliding && b.motion==1 && hidden>0 && hidden<1?SaveDC(dc):0;
+            const auto slide=sliding?std::lround((i?width-pill.left+px(6):-pill.right-px(6))*hidden):0L;
+            if(sliding)OffsetRect(&pill,slide,0);
+            else if(compression){
+                const auto dx=(1-islands::motion::compressed_x)*hidden,dy=(1-islands::motion::compressed_y)*hidden;
+                const XFORM transform{static_cast<float>(1-dx),0,0,static_cast<float>(1-dy),
+                    static_cast<float>((pill.left+pill.right)*.5*dx),
+                    static_cast<float>((height/2+px(23))*dy+px(islands::motion::compressed_drop)*hidden)};
+                SetGraphicsMode(dc,GM_ADVANCED);SetWorldTransform(dc,&transform);
+            }else if(b.motion==0)OffsetRect(&pill,0,static_cast<int>(px(29)*hidden));
             if(floating && hidden<1){
                 if(b.shadow)for(int depth=4;depth>=1;--depth){
                     auto shadow=pill;InflateRect(&shadow,px(depth),px(depth));OffsetRect(&shadow,0,px(1));
@@ -182,7 +194,7 @@
                     if(saved)RestoreDC(dc,saved);
                     if(clip)DeleteObject(clip);
                 }
-                if(page==6 && b.glint && PtInRect(&pill,pointer))preview_glint(dc,pill,radius,pointer.x,color,dark);
+                if(page==6 && !compression && b.glint && PtInRect(&pill,pointer))preview_glint(dc,pill,radius,pointer.x,color,dark,b.glint_level);
             }
             if(hidden<.35){
                 const int y=(pill.top+pill.bottom)/2;
@@ -218,7 +230,7 @@
                         const int x=cx+(2*k-3)*step/2;
                         const bool hot=page==6 && moving && b.magnet && PtInRect(&pill,pointer) &&
                                        pointer.x>=x-step/2 && pointer.x<x+step/2;
-                        badge(x,y,step*(hot?46:34)/100,hues[k]);
+                        badge(x,y,std::lround(step*.34*(hot?islands::hover_scale(b.magnet_level):1.)),hues[k]);
                         if(k==0){fill(dc,{x-1,y-step/2,x+1,y+step/2},color);fill(dc,{x-step/2,y-1,x+step/2,y+1},color);}
                         if(k==1)fill(dc,{x-step/4,y-step/8,x+step/4,y+step/12},RGB(255,223,146));
                         if(k==2)badge(x,y,px(3),color);
@@ -242,9 +254,9 @@
                         DrawTextW(dc,date,-1,&label,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
                         RestoreDC(dc,saved);
                     }
-                    const auto icon_space=label.left-r.left;
+                    const auto icon_space=label.left-r.left-slide;
                     const int icons=std::clamp<int>(icon_space/px(23),0,3);
-                    const int start=r.left+(icon_space-(icons-1)*px(22))/2;
+                    const int start=r.left+slide+(icon_space-(icons-1)*px(22))/2;
                     const auto clip=SaveDC(dc);
                     IntersectClipRect(dc,pill.left+px(2),pill.top,label.left,pill.bottom);
                     if(icons){
@@ -271,14 +283,20 @@
                     SetTextColor(dc,ink);
                 }
             }
+            if(compression)RestoreDC(dc,compression);
             if(!hide || hidden<.1 || !b.thickness || !b.alpha || (b.hide!=islands::separate && i!=1))continue;
             const int mid=b.hide==islands::separate?cx:width/2;
             const int half=std::min<int>(b.hide==islands::separate?block/2:width/2,px(b.length)/2);
-            const RECT handle{mid-half,height-px(4+b.thickness),mid+half,height-px(4)};
+            RECT handle{mid-half,height-px(4+b.thickness),mid+half,height-px(4)};
+            if(sliding){
+                const int x=i?width-px(4+b.thickness):px(4);
+                handle={x,height/2-px(17),x+px(b.thickness),height/2+px(17)};
+            }
             const auto line=blend(base,islands::strip_color(b.color,dark),b.alpha);
             rounded(dc,handle,px(b.thickness),line,line);
             if((!i || b.hide!=islands::separate) && b.progress){
-                auto part=handle;part.right=mid;rounded(dc,part,px(b.thickness),palette.accent,palette.accent);
+                auto part=handle;if(sliding)part.bottom=height/2;else part.right=mid;
+                rounded(dc,part,px(b.thickness),palette.accent,palette.accent);
             }
         }
         if(b.devices && fade<.35){
@@ -320,6 +338,7 @@
             auto clock=app.preview_bounds[2];
             if(!app.preview_gate.visible)clock.left=std::max(clock.left,clock.right-app.px(static_cast<int>(islands::motion::time_width)));
             const bool hot=msg==WM_MOUSEMOVE && PtInRect(&clock,p);
+            if(!hot)app.preview_tapped=false;
             if(hot!=app.preview_hover){app.preview_hover=hot;InvalidateRect(target,nullptr,FALSE);}
         }
         if(msg==WM_LBUTTONDOWN && islands::appearance(app.settings,nullptr).mode==islands::AppearanceMode::islands){
@@ -338,7 +357,10 @@
             if(app.drag_index==2)b.right=percent(100*(box.right-block/2-pad-p.x)/std::max(1.,box.right-center.right-block-pad-gap));
             InvalidateRect(target,nullptr,FALSE);SetTimer(app.window,apply_timer,45,nullptr);return 0;
         }else if((msg==WM_LBUTTONUP || msg==WM_CAPTURECHANGED) && app.drag_index>=0){
+            const bool tap=app.drag_index==2 && !app.moved && msg==WM_LBUTTONUP &&
+                islands::edge_clock(islands::appearance(app.settings,nullptr).behavior);
             app.drag_index=-1;if(GetCapture()==target)ReleaseCapture();
+            if(tap){app.preview_tapped=true;InvalidateRect(target,nullptr,FALSE);return 0;}
             if(app.moved)app.settings_changed();else app.animate_preview();return 0;
         }
         return DefSubclassProc(target,msg,wp,lp);

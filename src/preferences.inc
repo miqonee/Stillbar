@@ -5,6 +5,8 @@
         std::wstring title;
         Option field;
         enum Kind { choice,flag,range,action,shortcut,input } kind;
+        HWND strength=nullptr;
+        Option level=nullptr;
     };
     std::vector<SettingRow> rows;
     HWND demo=nullptr,rule_edit=nullptr,screen_picker=nullptr,preference=nullptr,primary_only=nullptr;
@@ -15,6 +17,7 @@
     bool loading_options=false,edge_ok=false;
     int drag_index=-1;
     static constexpr int demo_id=490;
+    static constexpr int magnet_level_id=520,glint_level_id=521;
     static constexpr int rule_id=491,screen_id=492,primary_id=493,display_first=500;
     enum Action { import_theme=510,export_theme,pin_source,forget_source,sleep_action,lyrics_folder,reset_positions=517 };
 
@@ -51,14 +54,21 @@
         }
         rows.push_back({section,label,editor,title,field,kind});
     }
+    void add_effect(const wchar_t* title,Option flag,Option level,int id){
+        add_row(6,title,flag,SettingRow::flag);
+        auto& row=rows.back();
+        row.level=level;
+        row.strength=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,id);
+        for(auto label:{L"Минимум",L"Стандарт",L"Максимум"})option_item(row.strength,label);
+    }
     void create_options(){
         using B=islands::Behavior;using R=SettingRow;
         demo=control(L"BUTTON",L"Предпросмотр панели. Перетаскивайте островки мышью.",BS_OWNERDRAW|WS_TABSTOP,demo_id);
         SetWindowSubclass(demo,preview_proc,2,reinterpret_cast<DWORD_PTR>(this));
         add_row(5,L"Автоскрытие",&B::hide,R::choice,{L"Выключено",L"Вместе · одна полоска",L"По отдельности",L"Окна до края · все экраны"});
-        add_row(5,L"Плеер",&B::player,R::choice,{L"Всегда виден",L"Автоскрытие",L"Виден во время воспроизведения"});
+        add_row(5,L"Плеер",&B::player,R::choice,{L"Всегда виден",L"Автоскрытие",L"Виден во время воспроизведения",L"Выезжать слева"});
         add_row(5,L"Приложения",&B::apps,R::choice,{L"Всегда видны",L"Автоскрытие",L"Скрывать при развёрнутом окне"});
-        add_row(5,L"Системный трей",&B::tray,R::choice,{L"Всегда виден",L"Автоскрытие",L"Оставить часы"});
+        add_row(5,L"Системный трей",&B::tray,R::choice,{L"Всегда виден",L"Автоскрытие",L"Оставить часы",L"Выезжать справа",L"Часы справа · трей по нажатию"});
         add_row(5,L"Движение",&B::motion,R::choice,{L"Опускание",L"Сжатие",L"Растворение"});
         add_row(5,L"Задержка скрытия",&B::delay,R::range);add_row(5,L"Задержка показа",&B::reveal,R::range);
         add_row(5,L"Длительность движения",&B::duration,R::range);
@@ -68,8 +78,8 @@
         add_row(5,L"Прогресс трека на полоске",&B::progress,R::flag);
         add_row(6,L"Тема островков и карточки",&B::theme,R::choice,{L"Настраиваемая",L"Glass · стекло",L"Frosted · матовое стекло",L"Dark · тёмная",L"Clear · прозрачная",L"Цвет обоев",L"По времени · светлая с 7 до 19"});
         add_row(6,L"Глубина тени",&B::shadow,R::range);
-        add_row(6,L"Увеличивать значок под курсором",&B::magnet,R::flag);
-        add_row(6,L"Световой блик у курсора",&B::glint,R::flag);
+        add_effect(L"Увеличивать значок под курсором",&B::magnet,&B::magnet_level,magnet_level_id);
+        add_effect(L"Световой блик у курсора",&B::glint,&B::glint_level,glint_level_id);
         add_row(6,L"Объединять соседние островки при тесном расположении",&B::merge,R::flag);
         add_row(6,L"Поочерёдное появление при запуске",&B::intro,R::flag);
         add_row(6,L"Плотный фон поверх развёрнутых окон",&B::adapt,R::flag);
@@ -164,6 +174,10 @@
         SendMessageW(battery_background,BM_SETCHECK,settings.battery_background?BST_CHECKED:BST_UNCHECKED,0);
         for(const auto& row:rows)if(row.field){
             const auto value=settings.behavior.*row.field;
+            if(row.strength){
+                SendMessageW(row.strength,CB_SETCURSEL,settings.behavior.*row.level,0);
+                EnableWindow(row.strength,value!=0);
+            }
             switch(row.kind){
             case SettingRow::choice:SendMessageW(row.editor,CB_SETCURSEL,value,0);break;
             case SettingRow::range:SendMessageW(row.editor,TBM_SETPOS,TRUE,value);row_value(row);break;
@@ -181,12 +195,23 @@
     void layout_options(){
         if(page==5 || page==6 || page==7){
             card(0,128);show(demo,20,10,body_width-54,72);show(page_hint,24,88,body_width-62,38);
-            SetWindowTextW(page_hint,page==5?L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows.":
+            SetWindowTextW(page_hint,page==5?(islands::edge_clock(settings.behavior)?
+                L"Наведите на правый край внизу экрана, затем нажмите на часы, чтобы раскрыть трей.":
+                L"«Вместе» и «По отдельности» включают островки. «Окна до края» изменяет автоскрытие Windows."):
                 page==6?(islands::appearance(settings,nullptr).mode==islands::AppearanceMode::islands?L"Наведите на значки или перетащите островки ближе. Нажмите на макет, чтобы повторить эффекты.":L"Эффекты островков появятся при выборе режима «Три плавающих островка»."):
                 L"У каждого экрана свой профиль. Выберите «Отключить Stillbar», чтобы оставить на нём панель Windows.");
             extent=142;
         }
         for(const auto& row:rows)if(row.section==page){
+            if(row.strength){
+                const int w=body_width-62,choice=std::clamp(w/3,130,176);
+                const bool narrow=w<420;
+                card(extent,narrow?92:54);
+                show(row.editor,24,extent+11,narrow?w:w-choice-14,32);
+                show(row.strength,narrow?24:24+w-choice,extent+(narrow?48:11),narrow?w:choice,160);
+                extent+=narrow?102:64;
+                continue;
+            }
             if(row.field==&islands::Behavior::spectrum){
                 // Keep both controls in one card and next to each other in the tab order.
                 const int w=body_width-62,choice=std::clamp(w/3,134,195);
@@ -221,6 +246,14 @@
     }
     bool options_command(int id,int event){
         if(loading_options)return false;
+        if((id==magnet_level_id || id==glint_level_id) && event==CBN_SELCHANGE){
+            for(const auto& row:rows)if(row.strength && GetDlgCtrlID(row.strength)==id){
+                const auto level=SendMessageW(row.strength,CB_GETCURSEL,0,0);
+                if(!(settings.behavior.*row.field) || level<0 || level>islands::effect_maximum)return false;
+                settings.behavior.*row.level=static_cast<islands::Number>(level);
+                animate_preview(row.field);return true;
+            }
+        }
         if(id==rule_id && event==EN_CHANGE){GetWindowTextW(rule_edit,settings.rules,ARRAYSIZE(settings.rules));return true;}
         if(id==primary_id && event==BN_CLICKED){
             settings.behavior.primary_only=SendMessageW(primary_only,BM_GETCHECK,0,0)==BST_CHECKED;
@@ -261,10 +294,11 @@
             if(row.field==&islands::Behavior::profile){
                 load_options();layout();
             }else if(row.field==&islands::Behavior::tray){
-                settings.behavior.clock=n==islands::contextual;load_options();
+                settings.behavior.clock=n==islands::contextual || n==islands::side_clock;load_options();layout();
             }
         }else if(row.kind==SettingRow::flag && event==BN_CLICKED){
             value=SendMessageW(row.editor,BM_GETCHECK,0,0)==BST_CHECKED;
+            if(row.strength)EnableWindow(row.strength,value!=0);
             if(row.section==6 && value)animate_preview(row.field);
         }
         else if(row.kind==SettingRow::shortcut && event==EN_CHANGE){

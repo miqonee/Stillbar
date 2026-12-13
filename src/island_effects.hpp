@@ -12,7 +12,7 @@ class IslandEffects {
     fx::ShapeVisual shade_{nullptr};
     fx::ContainerVisual gleam_{nullptr};
     bool lit_=false,dark_=false;
-    float x_=0,depth_=-1;
+    float x_=0,depth_=-1,intensity_=0;
     double width_=0,height_=0;
     HRESULT error_=S_OK;
 
@@ -63,7 +63,7 @@ public:
         }catch(...){error_=winrt::to_hresult();}
     }
     void highlight(const fx::ContainerVisual& layers,const fx::ShapeVisual& outline,
-                   bool show,double local_x,bool dark,Number duration)noexcept{
+                   bool show,double local_x,bool dark,Number duration,Number level)noexcept{
         if(FAILED(error_) || (!show && !lit_))return;
         try{
             if(show && (!gleam_ || dark_!=dark))create_glint(layers,outline,dark);
@@ -80,9 +80,10 @@ public:
                     gleam_.StartAnimation(L"Offset",slide);
                 }
             }
-            if(lit_==show)return;
+            const float target=show?glint_strength(level):0.f;
+            if(lit_==show && target==intensity_)return;
             lit_=show;
-            const float target=show?1.f:0.f;
+            intensity_=target;
             if(!duration){gleam_.StopAnimation(L"Opacity");gleam_.Opacity(target);return;}
             const auto fade=c.CreateScalarKeyFrameAnimation();
             fade.InsertExpressionKeyFrame(0,L"this.StartingValue");
