@@ -118,12 +118,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')" = "$GITHUB_SHA"
+          download="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          printf '%s\n\n' "**Windows 11 x64** · [Установщик]($download/Stillbar-Setup.exe) · [Переносимая версия]($download/Stillbar-win-x64.zip)" > "$RUNNER_TEMP/notes.md"
+          # Include only the matching release section from the verified portable package.
+          unzip -p Stillbar-win-x64.zip README.md | tr -d '\r' | awk -v heading="## Новое в ${RELEASE_TAG#v}" \
+            '/^## / { show = ($0 == heading) } show { print }' >> "$RUNNER_TEMP/notes.md"
           printf '%s\n\n' \
-            '**Windows 11 x64** · Скачайте **Stillbar-Setup.exe** для установки или **Stillbar-win-x64.zip** для переносимой версии.' \
             'В Stillbar 0.7.1 и новее откройте **Программа → Обновить**. Приложение сохранит настройки и перезапустится. Начиная с 0.7.2 кнопка обновления также появляется в боковой панели и в меню значка в трее.' \
             'Stillbar Media входит в комплект. Инструкция для Яндекс Браузера находится в разделе **Браузеры**.' \
             "[Происхождение файлов подтверждено GitHub]($PROVENANCE). Подпись Windows Authenticode отсутствует." \
-            > "$RUNNER_TEMP/notes.md"
+            >> "$RUNNER_TEMP/notes.md"
           gh release create "$RELEASE_TAG" Stillbar-Setup.exe Stillbar-win-x64.zip SHA256SUMS.txt \
             --verify-tag --latest --title "Stillbar $RELEASE_TAG" --generate-notes \
             --notes-file "$RUNNER_TEMP/notes.md"
