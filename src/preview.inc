@@ -16,15 +16,16 @@
         else if(!demo_start)KillTimer(window,preview_timer);
         return preview_reveal.progress(tick);
     }
-    void preview_light(HDC dc,int width,int height,int pad,COLORREF bar,islands::WidgetEffect effect){
+    void preview_light(HDC dc,int width,int height,int pad,COLORREF bar,islands::WidgetEffect effect,bool floating=false){
         using namespace islands::modern;
-        if(!width || height<=2*pad || effect==islands::widget_off)return;
+        if(width<=0 || height<=2*pad || effect==islands::widget_off)return;
         const auto art=RGB(68,107,206);
         const int bar_height=height-2*pad;
         // Render the same corner wash into the preview's back buffer.
         std::vector<DWORD> pixels(static_cast<std::size_t>(width)*bar_height);
         for(int y=0;y<bar_height;++y)for(int x=0;x<width;++x){
-            const double u=(x/double(width)-.018)/.98,v=(y/double(bar_height)-.96)/1.49;
+            const double u=(x/double(width)-(floating?.13:.018))/(floating?.87:.98);
+            const double v=(y/double(bar_height)-(floating?.84:.96))/(floating?1.24:1.49);
             const double falloff=std::max(0.,1.-std::sqrt(u*u+v*v));
             const auto c=blend(bar,art,static_cast<int>(56*falloff*falloff));
             pixels[static_cast<std::size_t>(y)*width+x]=RGB(GetBValue(c),GetGValue(c),GetRValue(c));
@@ -71,8 +72,8 @@
         const auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
         double fade=0;
         BOOL animate=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+        const auto light=islands::motion::widget_light_mode(b,true,true,current.animation_ms && animate);
         if(current.mode==islands::AppearanceMode::player_only && b.widget_effect){
-            const auto light=islands::motion::widget_light_mode(b,true,true,current.animation_ms && animate);
             preview_light(dc,std::max(0L,std::min(middle-px(8),block+px(34))),height,
                           current.compact_background?px(12):px(7),bar,light);
         }
@@ -114,6 +115,16 @@
             if(floating && hidden<1){
                 if(b.shadow){auto shadow=pill;OffsetRect(&shadow,0,px(2));rounded(dc,shadow,radius,blend(base,0,b.shadow/2),base);}
                 rounded(dc,pill,radius,color,drag_index==static_cast<int>(i)?palette.accent:color);
+                if(!i && hidden<.01 && light!=islands::widget_off){
+                    const auto saved=SaveDC(dc);
+                    const auto clip=CreateRoundRectRgn(pill.left+1,pill.top+1,pill.right,pill.bottom,2*radius,2*radius);
+                    if(saved && clip){
+                        ExtSelectClipRgn(dc,clip,RGN_AND);SetViewportOrgEx(dc,pill.left,pill.top,nullptr);
+                        preview_light(dc,pill.right-pill.left,pill.bottom-pill.top,0,color,light,true);
+                    }
+                    if(saved)RestoreDC(dc,saved);
+                    if(clip)DeleteObject(clip);
+                }
             }
             if(hidden<.35){
                 const int y=(pill.top+pill.bottom)/2;

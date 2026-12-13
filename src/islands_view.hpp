@@ -339,13 +339,15 @@ class IslandsView : public std::enable_shared_from_this<IslandsView> {
         set_double(player_hit_area_,ui::Canvas::LeftProperty(),hit.x);set_double(player_hit_area_,ui::Canvas::TopProperty(),hit_top);
         set_double(player_hit_area_,xaml::FrameworkElement::WidthProperty(),hit.width);set_double(player_hit_area_,xaml::FrameworkElement::HeightProperty(),hit_height);
         place(media_border_,player_x-hit.x,inset-hit_top,player_width,island_height);
-        const auto light=motion::widget_light_mode(b,show && widget_mode,cover_source_!=nullptr,animate);
-        const auto span=motion::widget_light_span(after_apps?shifted.right:shifted.left,groups_[0].bounds,settings_.inset);
-        const double light_top=settings_.compact_background?4.:0.;
-        if(light!=widget_off)place(light_host_,span.x-hit.x,light_top,span.width,height-2*light_top);
+        const auto light=motion::widget_light_mode(b,show,cover_source_!=nullptr,animate);
+        const auto span=islands?motion::Bounds{0,player_width}:
+            motion::widget_light_span(after_apps?shifted.right:shifted.left,groups_[0].bounds,settings_.inset);
+        const double light_top=islands?inset:settings_.compact_background?4.:0.;
+        if(light!=widget_off && widget_mode)place(light_host_,span.x-hit.x,light_top,span.width,height-2*light_top);
         const auto silver=native_dark_?Color{255,155,165,177}:Color{255,78,91,108};
-        widget_light_.update(light_host_,light,cover_accent_.value_or(silver),native_dark_,animate,
-                             latest_snapshot_.playing,span.x==0,span.width,height-2*light_top);
+        widget_light_.update(light_host_,light,cover_accent_.value_or(silver),islands?custom_dark(settings_,native_dark_):native_dark_,animate,
+                             latest_snapshot_.playing,span.x==0,span.width,height-2*light_top,
+                             islands && light!=widget_off?media_surface_->light_layer():nullptr);
         set_double(ring_,ui::Canvas::LeftProperty(),player_x-hit.x+motion::art_center-17);
         set_double(ring_,ui::Canvas::TopProperty(),(hit_height-34)/2);
         if(settings_.mode==AppearanceMode::islands && media_surface_)media_surface_->place(player_width,0,0,0,player_width,island_height,settings_.animation_ms,animate,now);
@@ -435,7 +437,7 @@ public:
         const bool changed=settings.mode!=settings_.mode || settings.compact_background!=settings_.compact_background;
         const bool reset=changed || motion::interaction_changed(settings_.behavior,settings.behavior);
         const bool player=allow_player_ && settings.mode!=AppearanceMode::windows;
-        if(!player || settings.mode!=AppearanceMode::player_only || !settings.behavior.widget_effect ||
+        if(!player || !settings.behavior.widget_effect || settings.mode!=settings_.mode ||
            settings.behavior.profile==presentation || settings.behavior.profile==gaming)widget_light_.close();
         if(settings.mode==AppearanceMode::windows && expanded_)expanded_->dismiss(true);
         if(settings.behavior.profile!=settings_.behavior.profile){

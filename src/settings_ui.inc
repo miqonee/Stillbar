@@ -1,7 +1,8 @@
     islands::modern::Palette palette=islands::modern::Palette::system();
     HWND body=nullptr,apps_auto=nullptr,about=nullptr,about_hint=nullptr,folder=nullptr,advanced_hint=nullptr,mode_link=nullptr;
     HWND minimal_time=nullptr,battery_mode=nullptr,battery_label=nullptr,battery_status=nullptr,battery_background=nullptr;
-    static constexpr int clock_id=93,battery_id=94,battery_background_id=98;
+    HWND dock_toggle=nullptr,dock_hint=nullptr;
+    static constexpr int clock_id=93,battery_id=94,battery_background_id=98,dock_id=99;
     struct Placement{HWND window;int x,y,width,height;};
     std::vector<Placement> placements;
     std::array<HWND,8> navigation{};
@@ -62,6 +63,8 @@
         mode_label=control(L"STATIC",L"Режим панели",SS_LEFT,40);mode=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,mode_id);
         for(const auto name:{L"Панель Windows с плеером",L"Три плавающих островка",L"Стандартная панель Windows без плеера"})option_item(mode,name);
         minimal_time=control(L"BUTTON",L"Только время · раскрывать трей при наведении",BS_AUTOCHECKBOX|WS_TABSTOP,clock_id);
+        dock_toggle=control(L"BUTTON",L"Разворачивать окна под островками",BS_AUTOCHECKBOX|WS_TABSTOP,dock_id);
+        dock_hint=control(L"STATIC",L"",SS_LEFT,59);
         battery_label=control(L"STATIC",L"Заряд устройств рядом с треем",SS_LEFT,95);
         battery_mode=control(L"COMBOBOX",L"",CBS_DROPDOWNLIST|WS_TABSTOP|WS_VSCROLL,battery_id);
         for(const auto item:{L"Не показывать",L"Наушники и другое устройство вывода",L"Устройства Logitech",L"Аудио и Logitech"})option_item(battery_mode,item);
@@ -151,15 +154,23 @@
                 native?L"Фон и значки остаются под управлением Windows. Часы и заряд можно настроить отдельно.":
                 islands?L"Перетаскивайте островки на макете. Нажмите на макет, чтобы проверить автоскрытие.":
                 L"Плеер занимает свободное место рядом с приложениями. Фон и значки сохраняют оформление Windows.");
-            card(200,60);show(minimal_time,24,215,w,30);
+            const int shift=islands?106:0;
+            if(islands){
+                const bool system_hide=display.behavior.hide==islands::edge;
+                card(200,94);show(dock_toggle,24,211,w,30);show(dock_hint,24,246,w,42);
+                SetWindowTextW(dock_hint,system_hide?L"Для этого режима отключите «Окна до края» в разделе «Автоскрытие».":
+                    L"Окно займёт экран до нижнего края. Островки останутся поверх него и могут закрыть часть кнопок.");
+                EnableWindow(dock_toggle,!system_hide);
+            }
+            card(200+shift,60);show(minimal_time,24,215+shift,w,30);
             const bool devices=settings.behavior.devices!=0;
             const int battery_height=devices?182:82;
-            card(272,battery_height);show(battery_label,24,284,w,22);show(battery_mode,24,311,w,170);
+            card(272+shift,battery_height);show(battery_label,24,284+shift,w,22);show(battery_mode,24,311+shift,w,170);
             if(devices){
-                show(battery_background,24,346,w,28);
-                show(battery_status,24,381,w,66);
+                show(battery_background,24,346+shift,w,28);
+                show(battery_status,24,381+shift,w,66);
             }
-            const int sizes=272+battery_height+12;
+            const int sizes=272+shift+battery_height+12;
             const bool common_radius=!islands || !settings.advanced;
             const bool motion=!native || islands::minimal_clock(display.behavior) || devices || display.behavior.alerts;
             const int size_height=native?(motion?70:0):common_radius?174:122;
@@ -196,7 +207,7 @@
             SetWindowTextW(popup_hint,native?L"Чтобы показать карточку, выберите режим с плеером на странице «Панель задач».":L"Для предпросмотра запустите музыку. Карточка остаётся открытой при настройке.");
             card(0,102);show(preview,24,15,212,34);show(popup_hint,24,59,body_width-62,36);
             card(116,272);row(10,130);row(12,182);row(11,234);row(14,286);show(popup_outline,24,346,body_width-62,26);
-            card(402,110);show(visualizer,24,416,body_width-62,28);show(visualizer_hint,24,453,body_width-62,46);extent=528;
+            extent=402;
         }else if(page==3){
             refresh_autostart();
             const int w=body_width-60;

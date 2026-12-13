@@ -76,13 +76,13 @@
         add_row(6,L"Сбросить расположение островков",nullptr,R::action,{},reset_positions);
         add_row(6,L"Импортировать оформление",nullptr,R::action,{},import_theme);
         add_row(6,L"Экспортировать оформление",nullptr,R::action,{},export_theme);
+        add_row(2,L"Стиль",&B::spectrum,R::choice,{L"Волны",L"Столбики",L"Точки"});
         add_row(2,L"Мини-плеер с кнопкой паузы и кольцом прогресса",&B::mini,R::flag);
         add_row(2,L"Раскрывать плеер при смене трека",&B::announce,R::flag);
         add_row(2,L"Системная громкость колёсиком над плеером",&B::wheel,R::flag);
         add_row(2,L"Окрашивать карточку и островок плеера в цвет обложки",&B::tint,R::flag);
-        add_row(2,L"Цвет обложки на виджете панели Windows",&B::widget_effect,R::choice,
+        add_row(2,L"Свечение плеера в цвет обложки",&B::widget_effect,R::choice,
                 {L"Без эффекта",L"Мягкое свечение",L"Свечение и частицы"});
-        add_row(2,L"Стиль визуализации",&B::spectrum,R::choice,{L"Волны",L"Столбики",L"Точки"});
         add_row(2,L"Синхронный текст из локальных файлов LRC",&B::lyrics,R::flag);
         add_row(2,L"Открыть папку текстов · Исполнитель - Название.lrc",nullptr,R::action,{},lyrics_folder);
         add_row(2,L"Запомнить активное приложение",nullptr,R::action,{},pin_source);preference=rows.back().editor;
@@ -159,6 +159,7 @@
         const auto effective_settings=islands::appearance(settings,nullptr);
         SendMessageW(mode,CB_SETCURSEL,static_cast<WPARAM>(effective_settings.mode),0);
         SendMessageW(minimal_time,BM_SETCHECK,islands::minimal_clock(effective_settings.behavior)?BST_CHECKED:BST_UNCHECKED,0);
+        SendMessageW(dock_toggle,BM_SETCHECK,settings.behavior.dock?BST_CHECKED:BST_UNCHECKED,0);
         SendMessageW(battery_mode,CB_SETCURSEL,settings.behavior.devices,0);
         SendMessageW(battery_background,BM_SETCHECK,settings.battery_background?BST_CHECKED:BST_UNCHECKED,0);
         for(const auto& row:rows)if(row.field){
@@ -186,6 +187,21 @@
             extent=142;
         }
         for(const auto& row:rows)if(row.section==page){
+            if(row.field==&islands::Behavior::spectrum){
+                // Keep both controls in one card and next to each other in the tab order.
+                const int w=body_width-62,choice=std::clamp(w/3,134,195);
+                const bool narrow=w<430;
+                const int dy=narrow?38:0;
+                card(extent,106+dy);
+                show(visualizer,24,extent+14,narrow?w:w-choice-76,30);
+                show(row.label,narrow?24:24+w-choice-66,extent+18+dy,60,24);
+                show(row.editor,narrow?98:24+w-choice,extent+13+dy,narrow?w-74:choice,160);
+                show(visualizer_hint,24,extent+55+dy,w,43);
+                EnableWindow(row.label,settings.popup_visualizer!=0);
+                EnableWindow(row.editor,settings.popup_visualizer!=0);
+                extent+=118+dy;
+                continue;
+            }
             const int id=GetDlgCtrlID(row.editor);
             if(id>=display_first && id<display_first+8 && static_cast<std::size_t>(id-display_first)>=monitors.size())continue;
             if((row.field==&islands::Behavior::apps || row.field==&islands::Behavior::player || row.field==&islands::Behavior::tray) && settings.behavior.hide!=islands::separate)continue;

@@ -17,7 +17,7 @@ class IslandSurface {
     surface_composition::CompositionRoundedRectangleGeometry geometry_{nullptr};
     surface_composition::ShapeVisual outline_{nullptr};
     surface_composition::SpriteVisual tint_{nullptr};
-    surface_composition::ContainerVisual layers_{nullptr};
+    surface_composition::ContainerVisual layers_{nullptr},light_{nullptr};
     surface_composition::CompositionColorBrush stroke_{nullptr},color_brush_{nullptr};
     winrt::Windows::UI::Color last_color_{};
     surface_composition::CompositionEffectBrush blur_brush_{nullptr};
@@ -43,6 +43,15 @@ public:
         layers_=compositor.CreateContainerVisual();tint_=compositor.CreateSpriteVisual();
         layers_.Children().InsertAtTop(tint_);layers_.Children().InsertAtTop(outline_);Preview::SetElementChildVisual(border_,layers_);
         border_.BorderThickness({0,0,0,0});border_.CornerRadius({0,0,0,0});
+    }
+    // Keep artwork behind the outline and controls. The same animated clip
+    // that bounds the island also bounds the light during hover and resize.
+    surface_composition::ContainerVisual light_layer(){
+        if(!light_){
+            light_=visual_.Compositor().CreateContainerVisual();
+            layers_.Children().InsertBelow(light_,outline_);
+        }
+        return light_;
     }
     void material(winrt::Windows::UI::Color color,double opacity,float blur,bool animate=false) {
         if(blur>0 && winrt::Windows::UI::ViewManagement::UISettings{}.AdvancedEffectsEnabled()){
@@ -115,7 +124,7 @@ public:
     void reset() noexcept {stop();width_=Spring{};anchor_motion_=Spring{};moving_=following_clock_=false;}
     void close() noexcept {
         stop();try{if(border_){border_.Background(nullptr);surface_xaml::Hosting::ElementCompositionPreview::SetElementChildVisual(border_,nullptr);}if(visual_)visual_.Clip(nullptr);}catch(...){}
-        border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;color_brush_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;
+        border_=nullptr;visual_=nullptr;geometry_=nullptr;outline_=nullptr;stroke_=nullptr;color_brush_=nullptr;light_=nullptr;layers_=nullptr;tint_=nullptr;blur_paint_=nullptr;blur_brush_=nullptr;
     }
     std::wstring describe()const {
         const auto now=Clock::now();const double width=width_.at(now).position,anchor=anchor_motion_.at(now).position;

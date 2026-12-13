@@ -24,7 +24,7 @@ struct Behavior {
     Number mini=0, announce=0, wheel=0, tint=0, spectrum=0, lyrics=0;
     Number profile=personal, alerts=0, saver=1, player_key=0, profile_key=0;
     Number left=0, center=50, right=0;
-    Number clock=0, devices=no_devices, primary_only=0, widget_effect=widget_off;
+    Number clock=0, devices=no_devices, primary_only=0, widget_effect=widget_off, dock=0;
     bool operator==(const Behavior&) const = default;
 };
 // One set of limits for the editor, settings files and shared memory.
@@ -47,7 +47,7 @@ inline constexpr Field fields[]{
     {L"ProfileKey",&Behavior::profile_key,65535}, {L"Left",&Behavior::left,100}, {L"Center",&Behavior::center,100},
     {L"Right",&Behavior::right,100}, {L"MinimalClock",&Behavior::clock,1},
     {L"DeviceBattery",&Behavior::devices,all_devices}, {L"PrimaryOnly",&Behavior::primary_only,1},
-    {L"WidgetEffect",&Behavior::widget_effect,widget_particles}
+    {L"WidgetEffect",&Behavior::widget_effect,widget_particles}, {L"WindowsBehindIslands",&Behavior::dock,1}
 };
 inline void validate(Behavior& b) {
     for(const auto& f:fields) if(b.*f.member<f.low || b.*f.member>f.high)b.*f.member=Behavior{}.*f.member;

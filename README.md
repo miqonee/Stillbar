@@ -2,6 +2,14 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.5
+
+- В режиме **Три плавающих островка** включите **Разворачивать окна под островками**. Развёрнутое окно займёт экран до нижнего края. Между островками будет видно содержимое окна, а сами островки останутся поверх него. Опция действует только на экранах с островками.
+- **Свечение плеера в цвет обложки** работает и на панели Windows, и внутри плавающего островка. В разделе **Карточка плеера** можно выбрать мягкое свечение или добавить частицы.
+- Выбор стиля теперь находится рядом с переключателем **Визуализация звука**. Stillbar запоминает стиль, даже если выключить визуализацию.
+
+**Перед обновлением** дождитесь завершения копирования файлов. При замене работающей версии Проводник может перезапуститься. Если Windows отклонила подключение XAML, закройте Stillbar, перезапустите Проводник через диспетчер задач и снова запустите Stillbar.
+
 ## Новое в 0.8.4
 
 - В режиме **Панель Windows с плеером** можно подсветить виджет цветом обложки. В разделе **Карточка плеера → Цвет обложки на виджете панели Windows** выберите мягкое свечение или свечение с частицами. Окраска всплывающей карточки настраивается отдельно.
@@ -101,8 +109,8 @@ Use a fresh output directory for each package. The installer test uses a disposa
 Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.3 run
 
 ```powershell
-git tag v0.8.4
-git push origin v0.8.4
+git tag v0.8.5
+git push origin v0.8.5
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.

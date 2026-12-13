@@ -343,7 +343,11 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         case compact_id:app->settings.compact_background=SendMessageW(app->compact,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
         case outline_id:app->settings.player_outline=SendMessageW(app->outline,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
         case popup_outline_id:app->settings.popup_outline=SendMessageW(app->popup_outline,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
-        case visualizer_id:app->settings.popup_visualizer=SendMessageW(app->visualizer,BM_GETCHECK,0,0)==BST_CHECKED;app->settings_changed();return 0;
+        case visualizer_id:app->settings.popup_visualizer=SendMessageW(app->visualizer,BM_GETCHECK,0,0)==BST_CHECKED;app->layout();app->settings_changed();return 0;
+        case App::dock_id:if(HIWORD(wparam)==BN_CLICKED){
+            app->settings.behavior.dock=SendMessageW(app->dock_toggle,BM_GETCHECK,0,0)==BST_CHECKED;
+            app->settings_changed();
+        }return 0;
         case 58:app->settings.apps_autosize=SendMessageW(app->apps_auto,BM_GETCHECK,0,0)==BST_CHECKED;app->layout(false);app->settings_changed();return 0;
         case 73:app->page=0;app->scroll=0;app->layout(false);SetFocus(app->mode);return 0;
         case 72:{const auto folder=std::filesystem::path(islands::program_path()).parent_path().wstring();ShellExecuteW(window,L"open",folder.c_str(),nullptr,nullptr,SW_SHOWNORMAL);return 0;}

@@ -2,10 +2,39 @@
 #define NOMINMAX
 #include "config.hpp"
 #include "desktop.hpp"
+#include "dock.hpp"
 #include <cassert>
 #include <iostream>
 
 using namespace islands;
+static void dock_layout(){
+    Settings s;s.mode=AppearanceMode::islands;
+    assert(!dock::requested(s));
+    s.behavior.dock=1;
+    assert(dock::requested(appearance(s,nullptr)));
+    s.behavior.hide=edge;
+    assert(!dock::requested(appearance(s,nullptr)));
+    s.behavior.hide=stationary;
+    for(auto m:{AppearanceMode::windows,AppearanceMode::player_only}){
+        s.mode=m;
+        assert(!dock::requested(appearance(s,nullptr)));
+    }
+    MONITORINFOEXW primary{};wcscpy_s(primary.szDevice,L"DISPLAY1");
+    primary.rcMonitor={0,0,2560,1600};primary.rcWork={0,0,2560,1528};
+    assert(dock::can_extend(primary,{0,1528,2560,1600}));
+    assert(!dock::can_extend(primary,{0,1598,2560,1670}));
+    assert(!dock::can_extend(primary,{0,0,2560,72}));
+    assert(dock::fits({0,0,2560,1528},primary.rcWork));
+    assert(!dock::fits({0,0,1280,1528},primary.rcWork));
+    assert(!dock::fits({0,0,2560,1600},primary.rcWork));
+    primary.rcWork.bottom=1480;
+    assert(!dock::can_extend(primary,{0,1528,2560,1600}));
+    MONITORINFOEXW left{};wcscpy_s(left.szDevice,L"DISPLAY5");
+    left.rcMonitor={-2560,0,0,1440};left.rcWork={-2520,40,0,1392};
+    assert(dock::can_extend(left,{-2560,1392,0,1440}));
+    assert(!dock::can_extend(left,{-2560,1392,-1000,1440}));
+    std::cout<<"PASS: island overlay only, bottom taskbar, external reservations and maximized frame bounds\n";
+}
 static void screens(){
     const auto primary=LR"(\\.\DISPLAY1)",secondary=LR"(\\.\DISPLAY5)";
     Settings s;
@@ -78,6 +107,7 @@ static void combinations(){
     }
 }
 int main(){
+    dock_layout();
     screens();
     combinations();
     wchar_t folder[MAX_PATH]{},path[MAX_PATH]{},theme[MAX_PATH]{};
@@ -88,6 +118,7 @@ int main(){
     auto s=load_settings(path);
     assert(s.battery_background==1);
     assert(s.behavior.widget_effect==widget_off);
+    assert(!s.behavior.dock);s.behavior.dock=1;
     s.behavior.widget_effect=widget_particles;
     assert(s.radius==21 && s.behavior.hide==stationary && s.mode==AppearanceMode::player_only);
     s.behavior.hide=separate;s.behavior.theme=glass;s.behavior.tray=contextual;s.behavior.spectrum=2;
@@ -107,6 +138,7 @@ int main(){
     assert(appearance(reloaded,L"DISPLAY1").behavior.hide==edge);
     assert(save_settings(reloaded,theme,true));
     auto imported=load_settings(theme,true);
+    assert(!imported.behavior.dock);
     assert(imported.behavior.widget_effect==widget_particles && !imported.behavior.tint);
     assert(WritePrivateProfileStringW(L"Behavior",L"WidgetEffect",L"3",theme));
     assert(load_settings(theme,true).behavior.widget_effect==widget_off);

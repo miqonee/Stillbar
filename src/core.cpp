@@ -13,6 +13,7 @@
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Media.Animation.h>
 #include "islands_view.hpp"
+#include "dock.hpp"
 #include "element_diagnostics.hpp"
 #include <atomic>
 #include <memory>
@@ -69,6 +70,16 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         std::shared_ptr<islands::IslandsView> item;
     };
     std::vector<Panel> panels;
+    Handle dock_changed{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+    std::mutex dock_mutex;
+    islands::dock::Bars dock_bars{};
+    std::atomic<unsigned> extended_displays{0};
+    void dock_targets(islands::dock::Bars next){
+        std::lock_guard lock(dock_mutex);
+        if(dock_bars==next)return;
+        dock_bars=next;
+        if(dock_changed)SetEvent(dock_changed.get());
+    }
     islands::MediaCommands panel_commands;
     islands::Settings panel_settings;
     std::shared_ptr<islands::MediaService> media;
@@ -227,6 +238,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             if(frame && frame.XamlRoot() && frame.XamlRoot().Content())root=frame.XamlRoot().Content();
             if(!root)return;
             dump_tree(root,output,root);
+            output<<L"dock displays="<<extended_displays.load()<<L"\n";
             output<<L"discovery checks="<<readiness_checks<<L" missing="<<missing_part<<L" composition_diag_disabled_reads="<<islands::element_diagnostics::reads.load()<<L" registry_imports_restored="<<islands::element_diagnostics::imports_restored.load()<<L"\n";
             for(const auto& panel:panels){
                 const auto mi=islands::monitor_info(panel.window);
@@ -285,6 +297,7 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
     } catch(...) { restore(); report(islands::Phase::failed,winrt::to_hresult(),L"Unable to create the reversible CornerRadius override."); }
 
     void restore() noexcept {
+        dock_targets({});
         stop_readiness();
         if(media){media->close();media.reset();}
         for(auto& panel:panels)if(panel.item){panel.item->close();panel.item.reset();}
@@ -300,6 +313,8 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             targets.push_back({mi.szDevice,(mi.dwFlags&MONITORINFOF_PRIMARY)!=0});
         }
         const auto player=islands::player_monitor(settings,targets);
+        islands::dock::Bars dock{};
+        std::size_t dock_count=0;
         view.reset();
         for(std::size_t i=0;i<panels.size();++i){
             auto& panel=panels[i];
@@ -326,7 +341,9 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
                 panel.item->apply(appearance);
             }
             if(selected)view=panel.item;
+            if(islands::dock::requested(appearance) && dock_count<dock.size())dock[dock_count++]=panel.window;
         }
+        dock_targets(dock);
         std::erase_if(tasks,[](const auto& group){return group.use_count()==1 && WaitForSingleObject(group->drained(),0)==WAIT_OBJECT_0;});
         if(media)media->prefer(settings.preferred);
     }
@@ -472,9 +489,22 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
         const auto self=held->runtime;
         // Keep the single observer until shutdown. A newly plugged-in monitor
         // gets a new TaskbarFrame without a second connection to Explorer.
-        HANDLE handles[]{self->owner.get(),self->command.get()};
+        // Work area changes must never block the taskbar's XAML dispatcher.
+        // This worker already observes the controller exiting, even on a crash.
+        islands::dock::Layout dock;
+        DWORD recheck=INFINITE;
+        HANDLE handles[]{self->owner.get(),self->command.get(),self->dock_changed.get()};
         for(;;){
-            const auto wait=WaitForMultipleObjects(ARRAYSIZE(handles),handles,FALSE,INFINITE);
+            const auto wait=WaitForMultipleObjects(self->dock_changed?3:2,handles,FALSE,recheck);
+            if(wait==WAIT_OBJECT_0+2 || wait==WAIT_TIMEOUT){
+                islands::dock::Bars targets;
+                {std::lock_guard lock(self->dock_mutex);targets=self->dock_bars;}
+                const auto previous=SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                self->extended_displays=dock.update(targets);
+                if(previous)SetThreadDpiAwarenessContext(previous);
+                recheck=targets.front() || self->extended_displays.load()?900:INFINITE;
+                continue;
+            }
             if(wait==WAIT_OBJECT_0)break;
             if(wait!=WAIT_OBJECT_0+1)break;
             const auto requested=static_cast<islands::Command>(self->shared->command);
@@ -482,6 +512,9 @@ struct Runtime : std::enable_shared_from_this<Runtime> {
             const auto sequence=self->shared->request;const auto settings=self->shared->settings;const auto media_request=self->shared->media_request;
             try{if(self->frame)self->frame.Dispatcher().RunAsync(winrt::Windows::UI::Core::CoreDispatcherPriority::Normal,[self,requested,settings,sequence,media_request]{if(!self->stopping)self->execute(requested,settings,sequence,media_request);});}catch(...){self->report(islands::Phase::failed,winrt::to_hresult(),L"Unable to dispatch the requested change onto the taskbar UI thread.");}
         }
+        const auto previous=SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        dock.reset();
+        if(previous)SetThreadDpiAwarenessContext(previous);
         self->dispatch_stop();
         const auto detached=self->detach_tree();
         HRESULT result=detached;

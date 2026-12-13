@@ -12,6 +12,7 @@ class WidgetLight {
     using Host=winrt::Windows::UI::Xaml::Controls::Border;
     using Gradient=light_comp::CompositionRadialGradientBrush;
     Host host_{nullptr};
+    light_comp::ContainerVisual island_{nullptr};
     light_comp::ContainerVisual root_{nullptr},dust_{nullptr};
     light_comp::SpriteVisual glow_{nullptr};
     Gradient wash_{nullptr},point_{nullptr};
@@ -23,9 +24,10 @@ class WidgetLight {
     float width_=0,height_=0;
     HRESULT error_=S_OK;
 
-    void create(const Host& host){
+    void create(const Host& host,const light_comp::ContainerVisual& island){
         host_=host;
-        host_.Visibility(winrt::Windows::UI::Xaml::Visibility::Visible);
+        island_=island;
+        if(!island_)host_.Visibility(winrt::Windows::UI::Xaml::Visibility::Visible);
         const auto c=Preview::GetElementVisual(host_).Compositor();
         root_=c.CreateContainerVisual();root_.Clip(c.CreateInsetClip());
         glow_=c.CreateSpriteVisual();wash_=c.CreateRadialGradientBrush();
@@ -39,7 +41,8 @@ class WidgetLight {
         stop(point_,0,255,63);stop(point_,.23f,247,31);
         stop(point_,.40f,111,8);stop(point_,.70f,34);stop(point_,1,0);
         glow_.Brush(wash_);root_.Children().InsertAtTop(glow_);
-        Preview::SetElementChildVisual(host_,root_);
+        if(island_)island_.Children().InsertAtTop(root_);
+        else Preview::SetElementChildVisual(host_,root_);
     }
     void tint(Color accent,bool dark,bool animate){
         const bool change=animate && color_.A;
@@ -62,17 +65,18 @@ class WidgetLight {
         using namespace light_comp;
         const auto c=root_.Compositor();const auto linear=c.CreateLinearEasingFunction();
         dust_=c.CreateContainerVisual();dust_.Opacity(0);root_.Children().InsertAtTop(dust_);
-        dust_.Scale({width_/220.f,height_/48.f,1});
+        dust_.Size({width_,height_});
         tracks_.reserve(2*spark_count);
         for(unsigned i=0;i<spark_count;++i){
             const auto s=spark(i);
             const auto dot=c.CreateSpriteVisual();dot.Brush(point_);
-            dot.Size({s.diameter,s.diameter});dot.AnchorPoint({.5f,.5f});
+            const float diameter=s.diameter*(island_?.86f:1.f);
+            dot.Size({diameter,diameter});dot.AnchorPoint({.5f,.5f});
             dust_.Children().InsertAtTop(dot);
             auto drift=c.CreateVector3KeyFrameAnimation();auto fade=c.CreateScalarKeyFrameAnimation();
             for(int k=0;k<=16;++k){
                 const float t=k/16.f;
-                drift.InsertKeyFrame(t,{220.f*s.x(t),48.f*s.y(t),0},linear);
+                drift.InsertKeyFrame(t,{island_?.06f+.92f*s.x(t):s.x(t),island_?.93f*s.y(t):s.y(t),0},linear);
                 fade.InsertKeyFrame(t,s.opacity(t),linear);
             }
             const auto run=[&](const wchar_t* property,const KeyFrameAnimation& animation){
@@ -83,7 +87,8 @@ class WidgetLight {
                 if(!controller)winrt::throw_hresult(E_NOINTERFACE);
                 controller.Progress(s.phase);tracks_.push_back(controller);
             };
-            run(L"Offset",drift);run(L"Opacity",fade);
+            // Animate normalized positions so a folded player keeps round particles.
+            run(L"RelativeOffsetAdjustment",drift);run(L"Opacity",fade);
         }
     }
     void stop_particles(){
@@ -105,24 +110,25 @@ class WidgetLight {
     }
 public:
     void update(const Host& host,WidgetEffect mode,Color accent,bool dark,bool animate,bool playing,
-                bool edge,double width,double height) noexcept {
+                bool edge,double width,double height,const light_comp::ContainerVisual& island) noexcept {
         if(mode==widget_off || width<1 || height<1){if(root_)close();return;}
+        if(island_!=island)close();
         if(FAILED(error_))return;
         try{
             const bool initial=!root_;
             if(initial){
                 if(winrt::Windows::UI::ViewManagement::AccessibilitySettings{}.HighContrast())return;
-                create(host);
+                create(host,island);
             }
             if(initial || edge_!=edge){
                 edge_=edge;
-                wash_.EllipseCenter({edge?.018f:.5f,.96f});
-                wash_.EllipseRadius({edge?.98f:.5f,1.49f});
+                wash_.EllipseCenter({island_?.13f:edge?.018f:.5f,island_?.84f:.96f});
+                wash_.EllipseRadius({island_?.87f:edge?.98f:.5f,island_?1.24f:1.49f});
             }
             if(std::abs(width-width_)>.1 || std::abs(height-height_)>.1){
                 width_=static_cast<float>(width);height_=static_cast<float>(height);
                 root_.Size({width_,height_});glow_.Size({width_,height_});
-                if(dust_)dust_.Scale({width_/220.f,height_/48.f,1});
+                if(dust_)dust_.Size({width_,height_});
             }
             if(color_!=accent || dark_!=dark)tint(accent,dark,animate);
             if(mode==widget_particles)playback(playing);
@@ -130,16 +136,16 @@ public:
         }catch(...){error_=winrt::to_hresult();close();}
     }
     std::wstring describe()const{
-        return L" widget_light="+std::to_wstring(root_?1:0)+L" particles="+std::to_wstring(playing_?tracks_.size()/2:0)+
+        return L" widget_light="+std::to_wstring(root_?1:0)+L" island_light="+std::to_wstring(island_?1:0)+L" particles="+std::to_wstring(playing_?tracks_.size()/2:0)+
                L" light_error="+std::to_wstring(static_cast<std::uint32_t>(error_));
     }
     void close() noexcept {
         if(!host_)return;
         try{host_.Visibility(winrt::Windows::UI::Xaml::Visibility::Collapsed);}catch(...){}
         try{if(root_)root_.Children().RemoveAll();}catch(...){}
-        try{if(host_)Preview::SetElementChildVisual(host_,nullptr);}catch(...){}
+        try{if(island_)island_.Children().Remove(root_);else Preview::SetElementChildVisual(host_,nullptr);}catch(...){}
         try{if(dust_)dust_.Children().RemoveAll();}catch(...){}
-        stops_.clear();tracks_.clear();wash_=point_=nullptr;glow_=nullptr;dust_=root_=nullptr;host_=nullptr;
+        stops_.clear();tracks_.clear();wash_=point_=nullptr;glow_=nullptr;dust_=root_=nullptr;island_=nullptr;host_=nullptr;
         color_={};width_=height_=0;playing_=false;
     }
 };
