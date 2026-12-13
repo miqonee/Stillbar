@@ -9,7 +9,7 @@
 
 namespace islands {
 inline constexpr std::uint32_t protocol_magic = 0x54424953;
-inline constexpr std::uint32_t protocol_version = 13;
+inline constexpr std::uint32_t protocol_version = 14;
 inline constexpr CLSID provider_id{0xa8a50f94, 0x9f11, 0x4f91, {0x97, 0x42, 0x62, 0xe7, 0xae, 0xc4, 0x81, 0xbd}};
 enum class Command : LONG { none, probe, enable, disable, apply, stop, inspect, expand_media, select_media_source, seek_media, preview_media, sleep_timer };
 enum class Phase : LONG { waiting, attached, probing, verified, active, disabled, failed };
@@ -62,10 +62,12 @@ inline Settings normalize(Settings value) {
 }
 
 struct MediaRequest {std::uint64_t source=0;std::int64_t position=0;std::uint64_t revision=0;};
+enum class NoticeKind : Number { general, keyboard_layout };
 struct LiveState {
     wchar_t alert[128]{}, lyric[224]{}, next_lyric[224]{};
     std::uint64_t until=0, attention_until=0;
     LONG level=-1, muted=0;
+    NoticeKind notice_kind=NoticeKind::general;
     peripherals::Levels batteries{};
 };
 struct SharedState {

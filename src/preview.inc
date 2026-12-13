@@ -42,6 +42,8 @@
             fill(dc,{0,pad,width,height-pad},bar);
         }
         const long block=width/4,room=width/8;
+        const int clock_width=px(static_cast<int>(islands::motion::time_width));
+        const int mini_width=px(static_cast<int>(islands::motion::mini_width));
         const long middle=(width-block)/2+static_cast<long>((static_cast<int>(b.center)-50)*room/60);
         const long left=px(6)+(middle-block-px(9))*b.left/100;
         const long right=width-block-px(6)-(width-2*block-px(9)-middle)*b.right/100;
@@ -74,9 +76,12 @@
             const auto color=blend(base,style,static_cast<int>(100*opacity*(1-hidden)));
             const int radius=px(static_cast<int>(current.advanced?current.radii[i]:current.radius));
             RECT pill=r;
-            if(folded)pill.left+=std::lround(std::max(0L,block-px(58))*(1-reveal));
-            if(!i && b.mini){pill.left=cx-px(21);pill.right=cx+px(21);}
-            if(b.motion==1)InflateRect(&pill,-static_cast<int>(block*hidden*.36),-static_cast<int>(px(17)*hidden));
+            if(folded)pill.left+=std::lround(std::max(0L,block-clock_width)*(1-reveal));
+            if(!i && b.mini){
+                pill.left+=static_cast<long>((block-mini_width)*b.left/100.);
+                pill.right=pill.left+mini_width;
+            }
+            if(b.motion==1)InflateRect(&pill,-static_cast<int>((pill.right-pill.left)*hidden*.36),-static_cast<int>(px(17)*hidden));
             if(b.motion!=2)OffsetRect(&pill,0,static_cast<int>(px(29)*hidden));
             if(floating && hidden<1){
                 if(b.shadow){auto shadow=pill;OffsetRect(&shadow,0,px(2));rounded(dc,shadow,radius,blend(base,0,b.shadow/2),base);}
@@ -85,8 +90,15 @@
             if(hidden<.35){
                 const int y=(pill.top+pill.bottom)/2;
                 if(!i){
-                    int x=b.mini?cx:pill.left+px(19);
-                    badge(x,y,px(12),RGB(63,81,163));
+                    const int x=pill.left+px(b.mini?static_cast<int>(islands::motion::art_center):19);
+                    if(b.mini){
+                        const auto art=RGB(63,81,163);
+                        rounded(dc,{x-px(14),y-px(14),x+px(14),y+px(14)},px(14),art,art);
+                        const auto pen=CreatePen(PS_SOLID,px(2),palette.accent);
+                        const auto saved=SelectObject(dc,pen);
+                        Arc(dc,x-px(16),y-px(16),x+px(16),y+px(16),x-px(16),y+px(8),x,y-px(16));
+                        SelectObject(dc,saved);DeleteObject(pen);
+                    }else badge(x,y,px(12),RGB(63,81,163));
                     const COLORREF hues[]{RGB(71,224,218),RGB(250,195,109),RGB(249,137,160)};
                     for(int j=-1;j<=1;++j){
                         int span=px(7-std::abs(j)*3);
@@ -95,9 +107,13 @@
                     if(!b.mini){
                         auto label=pill;label.left+=px(37);label.right-=px(20);
                         DrawTextW(dc,L"Sunset",-1,&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
-                        fill(dc,{pill.right-px(16),y-px(5),pill.right-px(14),y+px(5)},ink);
-                        fill(dc,{pill.right-px(11),y-px(5),pill.right-px(9),y+px(5)},ink);
+                    }else{
+                        const auto face=blend(floating?color:bar,ink,dark?12:8);
+                        rounded(dc,{pill.right-px(28),y-px(13),pill.right-px(2),y+px(13)},px(13),face,face);
                     }
+                    const int play_x=pill.right-px(b.mini?15:13);
+                    fill(dc,{play_x-px(4),y-px(5),play_x-px(2),y+px(5)},ink);
+                    fill(dc,{play_x+px(2),y-px(5),play_x+px(4),y+px(5)},ink);
                 }else if(i==1){
                     const int step=std::min<int>(block/5,px(26));
                     const COLORREF hues[]{RGB(21,130,242),RGB(245,170,52),RGB(19,171,160),RGB(124,99,220)};
@@ -110,7 +126,7 @@
                         if(k==3)fill(dc,{x-1,y-px(4),x+1,y+px(4)},RGB(255,255,255));
                     }
                 }else{
-                    auto label=pill;label.left=label.right-px(58);
+                    auto label=pill;label.left=label.right-clock_width;
                     wchar_t clock[16]{},date[16]{};
                     swprintf_s(clock,L"%02u:%02u",static_cast<unsigned>(time.wHour),static_cast<unsigned>(time.wMinute));
                     swprintf_s(date,L"%02u.%02u",static_cast<unsigned>(time.wDay),static_cast<unsigned>(time.wMonth));
@@ -195,7 +211,7 @@
         const POINT p{static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))};
         if(msg==WM_MOUSEMOVE || msg==WM_MOUSELEAVE){
             auto clock=app.preview_bounds[2];
-            if(!app.preview_gate.visible)clock.left=std::max(clock.left,clock.right-app.px(64));
+            if(!app.preview_gate.visible)clock.left=std::max(clock.left,clock.right-app.px(static_cast<int>(islands::motion::time_width)));
             const bool hot=msg==WM_MOUSEMOVE && PtInRect(&clock,p);
             if(hot!=app.preview_hover){app.preview_hover=hot;InvalidateRect(target,nullptr,FALSE);}
         }

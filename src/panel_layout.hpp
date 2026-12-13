@@ -10,7 +10,8 @@ struct Bounds {
     bool contains(double at,double margin=0)const{return at>=x-margin && at<right()+margin;}
 };
 
-inline constexpr double time_width=64,mini_width=42,controls_width=126,player_width=272;
+inline constexpr double time_width=64,mini_width=time_width,cover_width=42,controls_width=126,player_width=272;
+inline constexpr double art_center=20,play_width=26,mini_toggle_x=mini_width-play_width-2;
 inline Number clock_period(const Behavior& b,Number animation_ms){
     return animation_ms && visual_hide(b.hide)?b.duration:animation_ms;
 }
@@ -31,11 +32,17 @@ inline Bounds clock_bounds(Bounds tray,double screen) {
     const double width=std::min({time_width,tray.width,screen});
     return {std::clamp(tray.right()-width,0.,screen-width),width};
 }
+inline Bounds notice_bounds(double screen,Bounds apps,Bounds free,bool over_apps){
+    if(!over_apps && free.width<156)return {};
+    const auto w=std::min(screen-24,std::clamp(over_apps?apps.width:free.width,156.,360.));
+    return {std::clamp(over_apps?apps.mid()-w/2:free.right()-w,0.,screen-w),w};
+}
 struct PanelSlots {
     Bounds left,right;
     bool use_right(bool native)const{
         return native && left.width<controls_width &&
-            (right.width>=controls_width || (left.width<mini_width && right.width>=mini_width));
+            (right.width>=controls_width || (left.width<mini_width && right.width>=mini_width) ||
+             (left.width<cover_width && right.width>=cover_width));
     }
 };
 // The weather button can be on either side of Start. Keep the larger
@@ -60,11 +67,28 @@ inline Bounds player_hitbox(Bounds player,bool native) {
     return {left,player.right()+8-left};
 }
 inline double player_target(double room,bool mini,bool expand) {
-    if(mini && (!expand || room<controls_width))return mini_width;
+    if(mini && (!expand || room<controls_width))return room>=mini_width?mini_width:cover_width;
     return room>=player_width?player_width:controls_width;
 }
+// Crossing the cover on the way to Play must not move the button away.
+// Once open, retain the usual hover area over all transport controls.
+struct MiniHover {
+    bool expanded=false;
+    std::uint64_t open_at=0,close_at=0;
+    bool update(std::uint64_t now,bool over_player,double offset,bool force){
+        const bool cover=over_player && offset<mini_toggle_x;
+        if(!cover)open_at=0;
+        else if(!open_at)open_at=now+150;
+        const bool want=force || (expanded?over_player:(cover && now>=open_at));
+        if(want)close_at=now+130;
+        if(expanded==want || (!want && now<close_at))return false;
+        expanded=want;
+        return true;
+    }
+};
 struct PlayerReveal {
     double ring,controls,caption;
+    bool play;
 };
 // Drive all layers from the same animated width. During a reversal there
 // is no independent fade timer to finish in the wrong direction.
@@ -73,7 +97,7 @@ inline PlayerReveal player_reveal(double width,double room){
         const auto n=std::clamp((width-begin)/(end-begin),0.,1.);
         return n*n*(3-2*n);
     };
-    return {1-ramp(mini_width,94),ramp(118,room<player_width?controls_width:164),ramp(168,220)};
+    return {1-ramp(mini_width,94),ramp(118,room<player_width?controls_width:164),ramp(168,220),width>=mini_width};
 }
 
 // Animate only transitions into/out of the compact player. A monitor resize
@@ -82,7 +106,7 @@ struct PlayerWidth {
     Spring spring;
     double update(double target,double room,Number period_ms,bool animate,Clock::time_point now) {
         const double period=period_ms/1000.;
-        if(!spring.initialized() || !animate || !period_ms || room<target ||
+        if(!spring.initialized() || !animate || !period_ms || room<target || target==cover_width || spring.target()==cover_width ||
            (spring.target()!=target && target!=mini_width && spring.target()!=mini_width)){
             spring.reset(target,target,0,period,now);
             return target;

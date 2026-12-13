@@ -74,7 +74,7 @@
         add_row(6,L"Сбросить расположение островков",nullptr,R::action,{},reset_positions);
         add_row(6,L"Импортировать оформление",nullptr,R::action,{},import_theme);
         add_row(6,L"Экспортировать оформление",nullptr,R::action,{},export_theme);
-        add_row(2,L"Мини-плеер с кольцом прогресса",&B::mini,R::flag);
+        add_row(2,L"Мини-плеер с кнопкой паузы и кольцом прогресса",&B::mini,R::flag);
         add_row(2,L"Раскрывать плеер при смене трека",&B::announce,R::flag);
         add_row(2,L"Системная громкость колёсиком над плеером",&B::wheel,R::flag);
         add_row(2,L"Окрашивать плеер в цвет обложки",&B::tint,R::flag);

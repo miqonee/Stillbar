@@ -18,8 +18,9 @@
     };
     std::array<BatteryBadge,peripherals::Levels{}.size()> batteries_;
     motion::PlayerWidth player_width_;
+    motion::MiniHover mini_hover_;
     motion::Bounds battery_space_,notice_space_;
-    std::uint64_t next_clock_=0,mini_leave_=0;
+    std::uint64_t next_clock_=0,restore_apps_at_=0,dismissed_layout_=0;
     xaml::Shapes::Ellipse ring_;
     xaml::DispatcherTimer pulse_{nullptr};
     winrt::event_token pulse_tick_{},wheel_token_{};
@@ -29,7 +30,7 @@
     };
     std::vector<Zoom> zooms_;
     HWND bar_=nullptr;
-    bool allow_player_=true,mini_=false,mini_hover_=false,maximized_=false,can_animate_=false;
+    bool allow_player_=true,mini_=false,maximized_=false,can_animate_=false;
     bool player_present_=false,decorated_=false,started_=false;
     std::uint64_t announce_until_=0,force_until_=0,last_sample_=0;
     LiveState live_{};
@@ -66,13 +67,14 @@
         ring_.Width(34);ring_.Height(34);ring_.StrokeThickness(2);
         ring_.StrokeDashArray(xaml::Media::DoubleCollection{});ring_.StrokeDashArray().Append(0);ring_.StrokeDashArray().Append(60);
         ring_.StrokeStartLineCap(xaml::Media::PenLineCap::Round);
+        ring_.StrokeEndLineCap(xaml::Media::PenLineCap::Round);
         xaml::Media::RotateTransform rotate;rotate.Angle(-90);rotate.CenterX(17);rotate.CenterY(17);ring_.RenderTransform(rotate);
         ring_.IsHitTestVisible(false);visible(ring_,false);player_hit_area_.Children().Append(ring_);
         for(auto block:{notice_text_,clock_text_}){
             block.HorizontalAlignment(xaml::HorizontalAlignment::Center);block.VerticalAlignment(xaml::VerticalAlignment::Center);
             block.FontSize(13);block.TextTrimming(xaml::TextTrimming::CharacterEllipsis);block.Margin({8,0,8,0});
         }
-        notice_.Child(notice_text_);clock_badge_.Child(clock_text_);
+        notice_.Child(notice_text_);notice_.Name(L"Stillbar.Notice");clock_badge_.Child(clock_text_);
         clock_badge_.Name(L"Stillbar.Clock");clock_text_.FontWeight({600});
         clock_text_.Margin({0});clock_text_.FontSize(14);
         for(auto item:{notice_,clock_badge_}){visible(item,false);hints_.Children().Append(item);}
@@ -83,7 +85,7 @@
             item.icon.VerticalAlignment(xaml::VerticalAlignment::Center);
             item.label.FontSize(12);item.label.FontWeight({500});
             row.Children().Append(item.icon);row.Children().Append(item.label);
-            item.box.Child(row);visible(item.box,false);hints_.Children().Append(item.box);
+            item.box.Child(row);item.box.Name(L"Stillbar.DeviceBattery");visible(item.box,false);hints_.Children().Append(item.box);
         }
         const auto weak=weak_from_this();
         wheel_token_=player_hit_area_.PointerWheelChanged([weak](auto&&,const xaml::Input::PointerRoutedEventArgs& args){
@@ -114,7 +116,7 @@
             for(auto& item:batteries_)item.fade.clear(item.box);
             if(pulse_)pulse_.Stop();
         }catch(...){}
-        decorated_=false;mini_hover_=false;mini_leave_=next_clock_=0;player_width_={};
+        decorated_=false;mini_hover_={};next_clock_=restore_apps_at_=dismissed_layout_=0;player_width_={};
     }
     void close_interaction()noexcept{
         reset_interaction();
@@ -264,6 +266,20 @@
         glint_fades_[i].set(gleam,light,duration,now);
         if(light){place(gleam,std::clamp(x-14,bounds.x+4,bounds.x+bounds.width-32),top,28,1.5);paint_border(gleam,{175,255,255,255});round_border(gleam,1);}
     }
+    // Borrow the app group only for the lifetime of a native layout notice.
+    // Restore Explorer's bindings on expiry, pointer entry or a mode change.
+    void overlay_apps(bool show,Number duration,std::uint64_t now){
+        auto& apps=groups_[1];
+        if(show){
+            if(!apps.content.element)apps.content.attach(repeater_);
+            restore_apps_at_=0;
+        }else if(!apps.content.element)return;
+        else if(!duration || (restore_apps_at_ && now>=restore_apps_at_)){
+            apps.reset();restore_apps_at_=0;return;
+        }else if(!restore_apps_at_)restore_apps_at_=now+duration;
+        auto fade=settings_.behavior;fade.motion=2;fade.duration=duration;
+        apps.set(!show,fade,available_height_,duration!=0,1);
+    }
     void interact(){
         if(!active_ || !bar_ || !IsWindow(bar_) || available_height_<20 || root_.ActualWidth()<200)return;
         const auto& b=settings_.behavior;
@@ -299,10 +315,10 @@
         const bool flash=now<announce_until_ && !full && player_present_;
         const bool islands=settings_.mode==AppearanceMode::islands;
         const bool alert=(b.alerts || (b.wheel && live_.level>=0 && b.profile!=presentation && b.profile!=gaming)) && live_.until>now && !full;
-        const bool enter=inside && player_present_ && groups_[0].bounds.contains(x,mini_hover_?5.:0.);
-        const bool expand=(enter && groups_[0].target.value_or(true)) || popup || flash || force_until_>now;
-        if(expand)mini_leave_=now+130;
-        if(b.mini && mini_hover_!=expand && (expand || now>=mini_leave_)){mini_hover_=expand;request_layout();}
+        const auto player=groups_[0].bounds;
+        const bool enter=inside && player_present_ && groups_[0].target.value_or(true) &&
+                         player.contains(x,mini_hover_.expanded?5.:0.);
+        if(b.mini && mini_hover_.update(now,enter,x-player.x,popup || flash || force_until_>now))request_layout();
         if(mini_ && player_present_){
             if(!ring_.Stroke() || ring_.Stroke().as<Brush>().Color()!=accent)ring_.Stroke(Brush{accent});
             if(std::abs(ring_.StrokeDashArray().GetAt(0)-progress*50.26)>.05)ring_.StrokeDashArray().SetAt(0,progress*50.26);
@@ -365,14 +381,19 @@
             update_devices(show,height,islands?dark:frame_.ActualTheme()==xaml::ElementTheme::Dark,now);
         }
         const auto apps=groups_[1].bounds;
-        const auto space=notice_space_.width;
-        const bool show_alert=alert && (islands || space>=156);
-        notice_fade_.set(notice_,show_alert,can_animate_ && !full?b.duration/2:0,now);
+        const bool layout_notice=settings_.mode==AppearanceMode::player_only && live_.notice_kind==NoticeKind::keyboard_layout;
+        const auto notice=motion::notice_bounds(width,apps,notice_space_,islands || layout_notice);
+        const bool over_icons=inside && (apps.contains(x) || notice.contains(x));
+        if(alert && layout_notice && over_icons)dismissed_layout_=live_.until;
+        const bool dismissed=layout_notice && live_.until==dismissed_layout_;
+        const bool show_alert=alert && !dismissed && notice.width>0;
+        const auto duration=can_animate_ && !full && !dismissed?b.duration/2:0;
+        if(settings_.mode==AppearanceMode::player_only)overlay_apps(show_alert && layout_notice,duration,now);
+        notice_fade_.set(notice_,show_alert,duration,now);
         if(show_alert){
             std::wstring label=live_.alert;
             if(live_.level>=0)label+=L"   "+std::to_wstring(live_.level)+L"%";
             if(notice_text_.Text()!=label)notice_text_.Text(label);
-            const auto w=std::min(width-24,std::clamp(islands?apps.width:space,156.,360.));
-            place(notice_,std::clamp(islands?apps.mid()-w/2:notice_space_.right()-w,0.,width-w),top,w,body);
+            place(notice_,notice.x,top,notice.width,body);
         }
     }

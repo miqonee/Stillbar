@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.h>
@@ -15,7 +16,7 @@ namespace header_xaml=winrt::Windows::UI::Xaml;
 class TrackHeader : public std::enable_shared_from_this<TrackHeader> {
     struct Caption {std::wstring title,artist;header_xaml::Media::ImageSource art{nullptr};};
     struct Layer {
-        header_xaml::Controls::Grid grid{nullptr};header_xaml::Controls::Image art{nullptr};
+        header_xaml::Controls::Grid grid{nullptr},art_frame{nullptr};header_xaml::Controls::Image art{nullptr};
         header_xaml::Controls::TextBlock title{nullptr},artist{nullptr},fallback{nullptr};header_xaml::Controls::StackPanel text{nullptr};
         winrt::Windows::UI::Composition::Visual visual{nullptr};
     };
@@ -28,7 +29,7 @@ class TrackHeader : public std::enable_shared_from_this<TrackHeader> {
     static Layer layer(double art_size,double title_size,double artist_size,double gap) {
         using namespace header_xaml;namespace ui=Controls;Layer value;value.grid=ui::Grid{};value.grid.Height(art_size);
         for(int index=0;index<2;++index){ui::ColumnDefinition column;column.Width({index==0?art_size+gap:1.,index==0?GridUnitType::Pixel:GridUnitType::Star});value.grid.ColumnDefinitions().Append(column);}
-        ui::Grid art;art.Width(art_size);art.Height(art_size);art.HorizontalAlignment(HorizontalAlignment::Left);
+        ui::Grid art;art.Width(art_size);art.Height(art_size);art.HorizontalAlignment(HorizontalAlignment::Left);value.art_frame=art;
         value.art=ui::Image{};value.art.Stretch(Media::Stretch::UniformToFill);
         value.fallback=ui::TextBlock{};value.fallback.Text(L"\xE8D6");value.fallback.FontFamily(Media::FontFamily{L"Segoe Fluent Icons"});value.fallback.FontSize(art_size*.68);value.fallback.HorizontalAlignment(HorizontalAlignment::Center);value.fallback.VerticalAlignment(VerticalAlignment::Center);
         art.Children().Append(value.fallback);art.Children().Append(value.art);value.grid.Children().Append(art);
@@ -74,6 +75,11 @@ public:
     header_xaml::Controls::Grid element()const{return root_;}
     const std::wstring& title()const{return caption_.title;}
     const std::wstring& artist()const{return caption_.artist;}
+    void art_radius(double radius){
+        for(auto* layer:{&current_,&outgoing_})
+            if(std::abs(layer->art_frame.CornerRadius().TopLeft-radius)>.01)
+                layer->art_frame.CornerRadius({radius,radius,radius,radius});
+    }
     std::wstring describe()const{return L" header_swaps="+std::to_wstring(transitions_)+L" header_transition="+std::to_wstring(animating_);}
     void foreground(header_xaml::Media::Brush brush){for(auto* layer:{&current_,&outgoing_}){layer->title.Foreground(brush);layer->artist.Foreground(brush);layer->fallback.Foreground(brush);}}
     void text_opacity(double alpha){

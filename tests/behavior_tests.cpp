@@ -88,14 +88,35 @@ static void compact_layout(){
     const auto tray=clock_bounds({950,246},1200);
     assert(tray.width==64 && tray.right()==1196 && tray.contains(1199,6) && !tray.contains(1000));
     assert(clock_bounds({990,90},1024).right()==1024);
+    // A layout change needs no free slot to the left of the apps.
+    const Bounds apps{566,548},free{76,470};
+    assert(notice_bounds(1706,apps,{},true).mid()==apps.mid());
+    assert(notice_bounds(1706,apps,free,true).width==360);
+    assert(notice_bounds(1706,apps,free,false).right()==free.right());
+    assert(!notice_bounds(1706,apps,{0,155},false).width);
+    assert(notice_bounds(960,{-8,112},{},true).x==0);
+    assert(notice_bounds(960,{925,36},{},true).right()==960);
+    assert(mini_width==time_width);
+    assert(player_target(41,true,false)>41 && player_target(42,true,false)==cover_width);
+    assert(player_target(63,true,true)==cover_width && !player_reveal(cover_width,63).play);
     assert(player_target(64,true,true)==mini_width);
     assert(player_target(126,true,true)==controls_width);
     assert(player_target(290,true,false)==mini_width);
     assert(player_target(290,true,true)==player_width);
     const auto closed=player_reveal(mini_width,300),narrow=player_reveal(controls_width,165),open=player_reveal(player_width,350);
-    assert(closed.ring==1 && !closed.controls && !closed.caption);
-    assert(narrow.controls==1 && !narrow.ring && !narrow.caption);
-    assert(open.controls==1 && open.caption==1 && !open.ring);
+    assert(closed.ring==1 && closed.play && !closed.controls && !closed.caption);
+    assert(narrow.play && narrow.controls==1 && !narrow.ring && !narrow.caption);
+    assert(open.play && open.controls==1 && open.caption==1 && !open.ring);
+    MiniHover hover;
+    assert(!hover.update(100,true,art_center,false));
+    assert(!hover.update(190,true,mini_toggle_x,false));
+    assert(!hover.update(800,true,mini_toggle_x+12,false) && !hover.expanded);
+    assert(!hover.update(900,true,art_center,false));
+    assert(hover.update(1050,true,art_center,false) && hover.expanded);
+    assert(!hover.update(1100,true,195,false) && hover.expanded);
+    assert(!hover.update(1229,false,300,false));
+    assert(hover.update(1230,false,300,false) && !hover.expanded);
+    assert(hover.update(1231,false,300,true) && hover.expanded);
     for(double w=42;w<=272;w+=.25){
         const auto a=player_reveal(w,300),b2=player_reveal(w+.25,300);
         assert(a.controls<=b2.controls && a.ring>=b2.ring && a.caption<=b2.caption);
@@ -104,14 +125,16 @@ static void compact_layout(){
     using namespace std::chrono_literals;
     const auto start=Clock::time_point{};
     PlayerWidth width;
-    assert(width.update(42,300,180,true,start)==42);
-    assert(std::abs(width.update(272,300,180,true,start)-42)<.01);
+    assert(width.update(cover_width,56,180,true,start)==cover_width);
+    assert(width.update(mini_width,300,180,true,start)==mini_width);
+    assert(std::abs(width.update(272,300,180,true,start)-mini_width)<.01);
     const auto opening=width.update(272,300,180,true,start+40ms);
-    assert(opening>42 && opening<272 && width.pending(start+40ms));
-    assert(std::abs(width.update(42,300,180,true,start+40ms)-opening)<.01);
-    assert(width.update(42,300,180,true,start+1s)==42 && !width.pending(start+1s));
+    assert(opening>mini_width && opening<272 && width.pending(start+40ms));
+    assert(std::abs(width.update(mini_width,300,180,true,start+40ms)-opening)<.01);
+    assert(width.update(mini_width,300,180,true,start+1s)==mini_width && !width.pending(start+1s));
     assert(width.update(272,300,0,false,start+1s)==272);
     assert(width.update(126,126,180,true,start+1s)==126);
+    assert(width.update(cover_width,55,180,true,start+1s)==cover_width && !width.pending(start+1s));
     for(const auto ms:{0u,80u,180u,400u})for(const auto hz:{30,60,90,120,144,240}){
         PlayerWidth current;
         for(int frame=0;frame<hz*2;++frame){
@@ -138,21 +161,25 @@ static void occupied_taskbar(){
     assert(aligned.right.x>=832 && aligned.right.right()<=1190);
     for(const auto origin:{0.,4.,centered.left.x,aligned.right.x})for(bool native:{true,false}){
         const auto bounds=player_hitbox({origin,mini_width},native);
-        const auto ring=origin-bounds.x+(mini_width-34)/2;
+        const auto ring=origin-bounds.x+art_center-17;
         assert(ring>=0 && ring+34<=bounds.width);
-        assert(bounds.x+ring+17==origin+mini_width/2);
+        assert(bounds.x+ring+17==origin+art_center);
+        assert(art_center+14<mini_toggle_x && mini_toggle_x+play_width<=mini_width);
         assert(bounds.x>=0 && bounds.width>=mini_width && bounds.width<=mini_width+16);
     }
     const auto batteries=after_player(aligned.right,aligned.right.x+player_width);
     assert(batteries.x>aligned.right.x+player_width && batteries.right()==aligned.right.right());
     const auto tight=panel_slots(8,{96,500},652,{});
     assert(tight.left.width>=mini_width && tight.left.width<controls_width && !tight.use_right(true));
+    assert((PanelSlots{{4,50},{700,70}}.use_right(true)));
+    assert((PanelSlots{{4,30},{700,45}}.use_right(true)));
+    assert((!PanelSlots{{4,50},{700,55}}.use_right(true)));
     for(double start=-10;start<=920;start+=10)for(double x=0;x<1200;x+=13){
         const Bounds widget{x,100};
         const auto gaps=panel_slots(4,{start,280},1200,widget);
         for(const auto slot:{gaps.left,gaps.right}){
             assert(slot.width>=0);
-            if(slot.width<mini_width)continue;
+            if(slot.width<cover_width)continue;
             assert(slot.x>=4 && slot.right()<=1190);
             assert(slot.right()+12<=widget.x || slot.x>=widget.right()+12);
             assert(slot.right()+12<=start || slot.x>=start+280+12);
@@ -191,6 +218,19 @@ static void device_levels(){
 }
 static void battery_reports(){
     using namespace peripherals::logitech;
+    // Two consecutive 64-byte replies observed on a PRO X 2 receiver.
+    const pro_x2::Frame ack{0x51,3,0,3,0x1a};
+    pro_x2::Frame off{0x51,5,0,0xff,3,0x1a,11};
+    assert(pro_x2::offline(off) && pro_x2::percent(off)==-1);
+    off[6]=1;assert(!pro_x2::offline(off) && !pro_x2::offline(ack));
+    pro_x2::Frame state{0x51,11,0,3,0x10,0,6,0,4,10,56,56,0};
+    assert(pro_x2::percent(ack)==-1 && pro_x2::percent(pro_x2::battery_request)==-1);
+    assert(pro_x2::percent(state)==56);
+    state[12]=2;state[10]=100;assert(pro_x2::percent(state)==100);
+    state[10]=255;assert(pro_x2::percent(state)==-1);
+    state[10]=0;assert(pro_x2::percent(state)==0);
+    state[9]=11;assert(pro_x2::percent(state)==-1);
+    state[9]=10;state[1]=5;assert(pro_x2::percent(state)==-1);
     assert(receiver_slots(0xc548)==6 && receiver_slots(0xc539)==1 && !receiver_slots(0xffff));
     bool unified=true,precise=true;
     Byte charge=81;

@@ -62,8 +62,9 @@ struct SystemEvents {
     HKL keyboard=nullptr;
     ULONGLONG last_device=0;
     LiveState live{};
-    void notify(const std::wstring& message,LONG level=-1){
-        wcsncpy_s(live.alert,message.c_str(),_TRUNCATE);live.level=level;live.until=GetTickCount64()+1900;
+    void notify(const std::wstring& message,LONG level=-1,NoticeKind kind=NoticeKind::general){
+        wcsncpy_s(live.alert,message.c_str(),_TRUNCATE);live.level=level;live.notice_kind=kind;
+        live.until=GetTickCount64()+1900;
     }
     void refresh(EDataFlow flow,ComPtr<IAudioEndpointVolume>& endpoint,std::wstring& id,
                  bool read_volume,bool alerts){
@@ -125,7 +126,8 @@ struct SystemEvents {
         const auto layout=GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(),nullptr));
         if(keyboard && layout && keyboard!=layout){
             wchar_t label[LOCALE_NAME_MAX_LENGTH]{};
-            if(LCIDToLocaleName(LOWORD(reinterpret_cast<UINT_PTR>(layout)),label,ARRAYSIZE(label),0))notify(L"Раскладка   "+std::wstring(label));
+            if(LCIDToLocaleName(LOWORD(reinterpret_cast<UINT_PTR>(layout)),label,ARRAYSIZE(label),0))
+                notify(L"Раскладка   "+std::wstring(label),-1,NoticeKind::keyboard_layout);
         }
         keyboard=layout;
     }

@@ -2,10 +2,31 @@
 #include "device_battery.hpp"
 #include <optional>
 
-// HID++ 2.0, long reports only. Request the device's own percentage, never
-// derive one from coarse charge flags, voltage or a disconnected receiver.
+// Request the device's own percentage, never derive one from coarse
+// charge flags, voltage or the presence of a USB receiver alone.
 namespace islands::peripherals::logitech {
 using Byte=std::uint8_t;
+
+// PRO X 2 LIGHTSPEED uses Centurion, not a HID++ receiver slot.
+namespace pro_x2 {
+inline constexpr unsigned product=0x0af7;
+using Frame=std::array<Byte,64>;
+inline constexpr Frame battery_request{0x51,8,0,3,0x1a,0,3,0,4,0x0a};
+inline bool offline(const Frame& frame){
+    // The USB endpoint remains present when the headset is asleep.
+    constexpr Byte reply[]{0x51,5,0,0xff,3,0x1a,0x0b};
+    return std::equal(std::begin(reply),std::end(reply),frame.begin());
+}
+inline int percent(const Frame& frame){
+    // The receiver acknowledges the request first. Other notifications
+    // (including power changes) can also arrive on this shared collection.
+    constexpr Byte header[]{0x51,11,0,3,0x10,0,6,0,4,0x0a};
+    if(!std::equal(std::begin(header),std::end(header),frame.begin()))return -1;
+    return valid(frame[10])?frame[10]:-1;
+}
+}
+
+// HID++ 2.0, long reports only.
 using Report=std::array<Byte,20>;
 inline constexpr Byte client=0x0c;
 inline constexpr Byte receiver_slots(unsigned product){

@@ -145,7 +145,11 @@ inline void read_containers(Inventory& result,Number filter){
         for(ULONG i=0;i<count;++i)Properties{objects[i]}.merge(result,filter);
     }
 }
-inline std::vector<Device> scan(Number filter){
+struct Scan {
+    std::vector<Device> devices;
+    bool headset_offline=false;
+};
+inline Scan scan(Number filter){
     if(!filter)return {};
     struct Apartment {
         HRESULT result=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
@@ -153,15 +157,19 @@ inline std::vector<Device> scan(Number filter){
     } apartment;
     Inventory inventory;
     if(SUCCEEDED(apartment.result))read_output(inventory);
-    if((filter&logitech_devices) || !inventory.empty())read_containers(inventory,filter);
-    if(filter&logitech_devices)logitech::read_receivers(inventory);
-    return select(inventory,filter);
+    Scan result;
+    if((filter&logitech_devices) || !inventory.empty()){
+        read_containers(inventory,filter);
+        logitech::read_receivers(inventory,filter,result.headset_offline);
+    }
+    result.devices=select(inventory,filter);
+    return result;
 }
 
 // Only one job at a time. Discard late results after a disconnect, a change
 // of filter or disabling Stillbar. The worker owns no window or shared memory.
 class Monitor {
-    std::future<std::vector<Device>> pending_;
+    std::future<Scan> pending_;
     Number filter_=0,requested_=0;
     ULONGLONG next_=0;
     bool reset_=false;
@@ -178,10 +186,11 @@ public:
             description=filter?L"Проверяю подключённые устройства…":L"";
         }
         if(pending_.valid() && pending_.wait_for(0ms)==std::future_status::ready){
-            std::vector<Device> devices;
-            try{devices=pending_.get();}catch(...){}
+            Scan result;
+            try{result=pending_.get();}catch(...){}
             if(requested_ && requested_==filter){
                 levels={};description.clear();changed=true;
+                const auto& devices=result.devices;
                 for(std::size_t i=0;i<devices.size();++i){
                     const auto& item=devices[i];levels[i]=item.level;
                     if(i)description+=L"\r\n";
@@ -189,6 +198,15 @@ public:
                     for(auto& ch:name)if(ch<32)ch=L' ';
                     if(name.size()>38)name=name.substr(0,37)+L"…";
                     description+=std::to_wstring(item.level.percent)+L"%   "+name;
+                }
+                if(result.headset_offline){
+                    // Waking the headset does not reconnect its USB receiver,
+                    // so Windows may not issue WM_DEVICECHANGE.
+                    next_=now+10000;
+                    if(devices.size()<levels.size()){
+                        if(!description.empty())description+=L"\r\n";
+                        description+=L"PRO X 2 LIGHTSPEED · Приёмник подключён. Включите наушники.";
+                    }
                 }
                 if(description.empty())description=L"Нет данных о заряде. Проверьте подключение. Некоторые устройства не передают уровень в процентах.";
             }

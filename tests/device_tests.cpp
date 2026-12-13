@@ -7,10 +7,50 @@
 using namespace islands;
 using namespace islands::peripherals;
 
+static void headset_receiver(){
+    using namespace logitech;
+    HIDP_CAPS caps{};
+    caps.UsagePage=0xffa0;caps.Usage=1;
+    caps.InputReportByteLength=caps.OutputReportByteLength=64;
+    assert(battery_interface(0x0af7,caps));
+    assert(!battery_interface(0xc539,caps) && !battery_interface(0x0af8,caps));
+    caps.UsagePage=0xff13;assert(!battery_interface(0x0af7,caps));
+    caps.UsagePage=0xffa0;caps.InputReportByteLength=20;
+    assert(!battery_interface(0x0af7,caps));
+    caps.UsagePage=0xff00;caps.Usage=2;caps.OutputReportByteLength=20;
+    assert(battery_interface(0xc539,caps) && !battery_interface(0x0af7,caps));
+
+    Device endpoint;
+    assert(!needs_query(pro_x2::product,audio_device,nullptr));
+    assert(!needs_query(pro_x2::product,audio_device,&endpoint));
+    assert(needs_query(pro_x2::product,logitech_devices,nullptr));
+    endpoint.output=true;
+    assert(needs_query(pro_x2::product,audio_device,&endpoint));
+    assert(!needs_query(0xc539,audio_device,&endpoint));
+    assert(!needs_query(pro_x2::product,no_devices,&endpoint));
+    endpoint.level.percent=0;
+    assert(!needs_query(pro_x2::product,all_devices,&endpoint));
+    endpoint.connected=false;endpoint.level.percent=-1;
+    assert(!needs_query(pro_x2::product,all_devices,&endpoint));
+
+    Inventory grouped;
+    grouped[L"receiver"].output=true;
+    merge_headset(grouped,L"receiver",56);
+    merge_headset(grouped,L"missing",-1);
+    for(const auto filter:{audio_device,logitech_devices,all_devices}){
+        const auto selected=select(grouped,filter);
+        assert(selected.size()==1 && selected.front().output && selected.front().logitech);
+        assert(selected.front().level.kind==Kind::headphones && selected.front().level.percent==56);
+    }
+    grouped[L"receiver"].output=false;
+    assert(select(grouped,audio_device).empty() && select(grouped,logitech_devices).size()==1);
+}
+
 template<class T> DEVPROPERTY property(DEVPROPKEY key,DEVPROPTYPE type,T& value){
     return {{key,DEVPROP_STORE_SYSTEM,nullptr},type,sizeof(value),&value};
 }
 int main(){
+    headset_receiver();
     GUID container{0x12345678,1,2,{3,4,5,6,7,8,9,10}};
     const auto id=container_name(container);
     assert(!id.empty() && container_name(GUID_NULL).empty());
@@ -51,7 +91,8 @@ int main(){
     life=100;assert(read(audio_device).front().level.percent==100);
     data[2].BufferSize=1;assert(read(all_devices).empty());data[2].BufferSize=sizeof(life);
     data[0].Type=DEVPROP_TYPE_STRING;assert(read(all_devices).empty());
-    assert(scan(no_devices).empty());
+    const auto none=scan(no_devices);
+    assert(none.devices.empty() && !none.headset_offline);
     assert(logitech::model_name("MX Master 3S")==L"MX Master 3S");
     assert(logitech::model_name("")==L"Logitech");
     std::cout<<"Stillbar Windows device tests passed\n";

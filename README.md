@@ -2,6 +2,12 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.2
+
+- Stillbar читает заряд **Logitech PRO X 2 LIGHTSPEED** напрямую через USB-приёмник. Если наушники выключены, в настройках появляется подсказка.
+- В режиме **Панель Windows с плеером** уведомление о смене раскладки на короткое время занимает место значков приложений. При наведении значки сразу возвращаются.
+- Свёрнутый мини-плеер получил кнопку воспроизведения и паузы рядом с обложкой. По ширине он совпадает с компактными часами. Чтобы раскрыть плеер, задержите курсор над обложкой.
+
 ## Новое в 0.8.1
 
 - В разделе **Панель задач** появилась **Стандартная панель Windows без плеера**. Чтобы оставить только время, включите **Только время · раскрывать трей при наведении**. Проверьте эффект на макете прямо в настройках. Часы работают и с плеером, и с островками.
@@ -76,11 +82,11 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.0 run
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.1 run
 
 ```powershell
-git tag v0.8.1
-git push origin v0.8.1
+git tag v0.8.2
+git push origin v0.8.2
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.
