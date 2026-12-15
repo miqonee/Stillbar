@@ -282,6 +282,45 @@ static void compact_layout(){
         assert(!current.pending(start+2s));
     }
 }
+static void compact_clock_fade(){
+    using namespace motion;
+    // The last 64 DIP of Explorer contain native text and the bell. The
+    // headphone badge moves up to the compact clock when the tray closes.
+    peripherals::Levels levels{};
+    levels[0]={31,peripherals::Kind::headphones};
+    const Bounds tray{1060,256},apps{420,500};
+    const auto clock=clock_bounds(tray,1320);
+    const auto slot=battery_slot(apps,{},0,clock.x-3);
+    const auto badge=device_track(slot,tray.x-10,peripherals::badge_width);
+    assert(peripherals::fit(levels,slot.width)==1 && badge.x+peripherals::badge_width<clock.x);
+    for(bool masked:{false,true})for(double base:{.65,1.}){
+        const auto check=[&](bool open,Number duration,TrayOpacity current){
+            double last=-1;
+            TrayOpacity prior{};
+            tray_fade(open,masked,duration,base,current,[&](double ms,TrayOpacity frame){
+                assert(ms>last && ms<=duration);
+                assert(frame.clock>=0 && frame.clock<=1 && frame.native>=0 && frame.native<=base);
+                assert(!frame.native || !frame.clock);
+                // Each linear segment must keep one layer at zero throughout.
+                assert((!prior.native && !frame.native) || (!prior.clock && !frame.clock));
+                if(duration && last<0 && !(current.native && current.clock)){
+                    assert(ms==0 && frame.clock==current.clock && frame.native==current.native);
+                }
+                last=ms;prior=frame;
+            });
+            assert(last==duration && prior.native==(open?base:0.) && prior.clock==(open?0.:1.));
+        };
+        for(bool open:{false,true}){
+            check(open,0,{base,1}); // initial layout, reduced motion and full-screen changes
+            check(open,180,{base,1}); // Explorer rebuilt the tray mid-transition
+            for(int i=0;i<=100;++i){
+                // Reverse at every opacity on either side of the handoff.
+                check(open,180,{0,i/100.});
+                check(open,180,{base*(i/100.),0});
+            }
+        }
+    }
+}
 static void occupied_taskbar(){
     using namespace motion;
     const Bounds weather{0,156};
@@ -574,4 +613,4 @@ static void media(){
     tabs[0].resumable=true;
     assert(choose_media_source(tabs,0,3,2).active==1);
 }
-int main(){controls();visibility();scenarios();compact_layout();occupied_taskbar();device_levels();battery_reports();media();browser_playback();std::cout<<"Stillbar behavior tests passed\n";}
+int main(){controls();visibility();scenarios();compact_layout();compact_clock_fade();occupied_taskbar();device_levels();battery_reports();media();browser_playback();std::cout<<"Stillbar behavior tests passed\n";}

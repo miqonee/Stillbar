@@ -141,7 +141,7 @@
         for(auto surface:{media_surface_.get(),app_surface_.get(),tray_surface_.get()})
             if(surface)surface->highlight(false,0,false,0);
         if(tray_motion_.state() && tray_surface_)tray_surface_->reset();
-        tray_motion_.clear(clock_badge_);
+        tray_motion_.clear();
         for(auto& item:batteries_)item.motion.clear(item.box);
         for(auto& g:groups_)g.reset();
         try{

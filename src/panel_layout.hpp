@@ -124,6 +124,30 @@ struct TrayTiming {
         return true;
     }
 };
+// The native tray includes its own time, date and notification button.
+// A shared zero key keeps the two clocks exclusive even between keyframes.
+// On a reversal only fade out what is still visible. Without a clip, wait
+// for the battery row to clear the native bounds before showing the tray.
+struct TrayOpacity { double native,clock; };
+template<class Emit>
+inline void tray_fade(bool open,bool masked,Number duration,double native_alpha,TrayOpacity current,Emit emit){
+    if(duration){
+        // A template refresh may expose both base values before a reversal.
+        if(current.native>0 && current.clock>0){
+            if(open)current.native=0;
+            else current.clock=0;
+        }
+        const double clock_share=masked?.42:.88;
+        const double retiring=open?current.clock:(native_alpha>0?std::min(1.,current.native/native_alpha):0.);
+        const double share=open?clock_share:1-clock_share;
+        emit(0.,current);
+        if(retiring>0){
+            const double remaining=share*retiring;
+            emit(duration*remaining/(remaining+1-share),TrayOpacity{0,0});
+        }
+    }
+    emit(static_cast<double>(duration),open?TrayOpacity{native_alpha,0}:TrayOpacity{0,1});
+}
 struct DeviceTrack {
     double x=0,travel=0,limit=0;
     bool operator==(const DeviceTrack&)const=default;
