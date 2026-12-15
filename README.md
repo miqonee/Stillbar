@@ -2,6 +2,13 @@
 
 Медиаплеер для панели задач Windows 11 x64. Показывает обложку и название трека, позволяет управлять воспроизведением и настраивать оформление панели.
 
+## Новое в 0.8.8
+
+- Исправлено наложение часов в режиме **Только время**. Когда трей свёрнут, штатные часы, дата и значок уведомлений Windows полностью скрыты. Заряд наушников по-прежнему виден рядом с компактными часами, если включён его показ.
+- При раскрытии и сворачивании трея одни часы исчезают до появления других, даже если быстро отвести и вернуть курсор.
+
+**Перед обновлением** дождитесь завершения операций с файлами. При замене работающей версии Проводник может перезапуститься. Если Windows отклонила подключение XAML, закройте Stillbar, перезапустите Проводник через диспетчер задач и снова запустите Stillbar.
+
 ## Новое в 0.8.7
 
 - У системного трея появился вариант **Скрывать при развёрнутом окне**. В списке **Режим показа трея** выберите, как вызывать его при развёрнутом окне. Когда вы вернёте окну обычный размер, все значки трея снова появятся.
@@ -117,11 +124,11 @@ Use a fresh output directory for each package. The installer test uses a disposa
 
 ## Publish a release
 
-Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.5 run
+Push an increasing stable `vMAJOR.MINOR.PATCH` tag on the intended commit. For example, after v0.8.7 run
 
 ```powershell
-git tag v0.8.7
-git push origin v0.8.7
+git tag v0.8.8
+git push origin v0.8.8
 ```
 
 GitHub Actions derives the Windows version resources and assembly manifest from the tag in its checkout. No version-file edits or personal tokens are required. Each component must be between 0 and 65535. Use an increasing version. The workflow builds the installer, ZIP and `SHA256SUMS.txt`, checks the package and tests installation on a separate runner. Only a successful tag push workflow publishes a stable release. Branch builds, pull requests and manually triggered runs produce artifacts only.

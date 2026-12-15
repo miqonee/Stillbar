@@ -1,4 +1,4 @@
-# Stillbar 0.8.7 для Windows 11 x64
+# Stillbar 0.8.8 для Windows 11 x64
 
 Скачайте **Stillbar-Setup.exe** из [GitHub Releases](https://github.com/miqonee/Stillbar/releases) или распакуйте **Stillbar-win-x64.zip** целиком в папку с доступом на запись. Запустите `Stillbar.exe` и нажмите **«Включить»**. Установка в ту же папку сохраняет настройки. Для переноса из другой папки выберите **«Программа → Импорт из INI…»** и откройте прежний `settings.ini`.
 
